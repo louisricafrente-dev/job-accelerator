@@ -1051,17 +1051,28 @@ def export_jobs_csv(db_path: str, status: Optional[str] = "applied") -> str:
     finally:
         conn.close()
 
-def get_stats(db_path: str, exclude_platforms: Optional[List[str]] = None) -> Dict[str, Any]:
+def get_stats(
+    db_path: str,
+    exclude_platforms: Optional[List[str]] = None,
+    bulacan_mode: bool = False,
+    bulacan_include_qc: bool = False,
+) -> Dict[str, Any]:
     conn = get_db_connection(db_path)
     conn.row_factory = sqlite3.Row
     try:
         cursor = conn.cursor()
-        where_sql = ""
+        clauses: List[str] = []
         params: List[Any] = []
         if exclude_platforms:
             placeholders = ",".join(["?"] * len(exclude_platforms))
-            where_sql = f"WHERE (status = 'applied' OR platform NOT IN ({placeholders}))"
+            clauses.append(f"(status = 'applied' OR platform NOT IN ({placeholders}))")
             params.extend(exclude_platforms)
+        if bulacan_mode:
+            from src.bulacan_outreach import bulacan_location_sql
+            b_sql, b_params = bulacan_location_sql(include_full_qc=bulacan_include_qc)
+            clauses.append(b_sql)
+            params.extend(b_params)
+        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         cursor.execute(f"""SELECT status, experience_level, pipeline_stage, COUNT(*) AS cnt,
             SUM(CASE WHEN role_category = 'Virtual Assistant' OR lower(title) LIKE '%virtual assistant%' THEN 1 ELSE 0 END) AS va
             FROM jobs {where_sql} GROUP BY status, experience_level, pipeline_stage""", params)

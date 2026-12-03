@@ -187,6 +187,59 @@ a {
   flex-shrink: 0;
 }
 
+.bulacan-header-mode {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bulacan-mode-pill,
+.bulacan-qc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+
+.bulacan-mode-pill:hover,
+.bulacan-qc-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+}
+
+.bulacan-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  transition: background var(--transition-fast);
+}
+
+.bulacan-mode-pill.active {
+  background: var(--accent-emerald-bg);
+  border-color: var(--accent-emerald-border);
+  color: var(--accent-emerald-bright);
+}
+
+.bulacan-mode-pill.active .bulacan-mode-dot {
+  background: var(--accent-emerald-bright);
+}
+
+.bulacan-qc-pill.active {
+  background: var(--accent-cyan-bg);
+  border-color: var(--accent-cyan-border);
+  color: var(--accent-cyan);
+}
+
 .brand-badge {
   display: flex;
   align-items: center;

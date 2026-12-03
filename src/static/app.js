@@ -1150,14 +1150,21 @@ function syncFilterControlsUI() {
   const remoteCb = document.getElementById('remote-only-checkbox');
   if (remoteCb) remoteCb.checked = remoteOnly;
 
-  const bulacanCb = document.getElementById('bulacan-mode-checkbox');
-  if (bulacanCb) bulacanCb.checked = bulacanMode;
-
-  const bulacanQcCb = document.getElementById('bulacan-qc-checkbox');
-  if (bulacanQcCb) bulacanQcCb.checked = bulacanIncludeQC;
+  const bulacanBtn = document.getElementById('bulacan-mode-btn');
+  if (bulacanBtn) {
+    bulacanBtn.classList.toggle('active', bulacanMode);
+    bulacanBtn.setAttribute('aria-pressed', String(bulacanMode));
+  }
+  const bulacanQcBtn = document.getElementById('bulacan-qc-toggle');
+  if (bulacanQcBtn) {
+    bulacanQcBtn.hidden = !bulacanMode;
+    bulacanQcBtn.classList.toggle('active', bulacanIncludeQC);
+    bulacanQcBtn.setAttribute('aria-pressed', String(bulacanIncludeQC));
+  }
   window.bulacanIncludeQC = bulacanIncludeQC;
-  const bulacanQcWrap = document.getElementById('bulacan-qc-toggle');
-  if (bulacanQcWrap) bulacanQcWrap.style.display = bulacanMode ? '' : 'none';
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    document.body.classList.toggle('is-bulacan-mode', bulacanMode);
+  }
   const bulacanSwitch = document.getElementById('bulacan-source-switch');
   if (bulacanSwitch) bulacanSwitch.hidden = !bulacanMode;
   const bJobsBtn = document.getElementById('btn-bulacan-view-jobs');
@@ -1253,7 +1260,13 @@ async function loadStats() {
   const roleAtStart = currentUserRole;
   const tokenAtStart = currentSessionToken;
   try {
-    const res = await fetch('/api/stats');
+    const statsParams = new URLSearchParams();
+    if (bulacanMode) {
+      statsParams.set('bulacan_mode', '1');
+      if (bulacanIncludeQC) statsParams.set('bulacan_include_qc', '1');
+    }
+    const statsQs = statsParams.toString();
+    const res = await fetch(statsQs ? `/api/stats?${statsQs}` : '/api/stats');
     const data = await res.json();
     if (roleAtStart !== currentUserRole || tokenAtStart !== currentSessionToken) return;
     currentStats = data;
@@ -3249,12 +3262,9 @@ function resetAllFeedFilters() {
   if (bulacanMode || bulacanIncludeQC) {
     bulacanMode = false;
     bulacanIncludeQC = false;
-    const chk = document.getElementById('bulacan-mode-checkbox');
-    if (chk) chk.checked = false;
-    const qcChk = document.getElementById('bulacan-qc-checkbox');
-    if (qcChk) qcChk.checked = false;
-    const qcWrap = document.getElementById('bulacan-qc-toggle');
-    if (qcWrap) qcWrap.style.display = 'none';
+    bulacanSubView = 'jobs';
+    window.bulacanIncludeQC = false;
+    loadStats();
   }
 
   if (hideSenior) {
@@ -4164,13 +4174,11 @@ function toggleRemoteOnly(checkbox) {
   loadJobs();
 }
 
-function toggleBulacanMode(checkbox) {
-  bulacanMode = checkbox.checked;
+function toggleBulacanModeButton() {
+  bulacanMode = !bulacanMode;
   if (!bulacanMode) {
     bulacanIncludeQC = false;
     bulacanSubView = 'jobs';
-    const qcChk = document.getElementById('bulacan-qc-checkbox');
-    if (qcChk) qcChk.checked = false;
     persistSetting('bulacan_include_qc', '0');
   }
   window.bulacanIncludeQC = bulacanIncludeQC;
@@ -4178,6 +4186,38 @@ function toggleBulacanMode(checkbox) {
   syncFilterControlsUI();
   if (typeof syncPresetSelect === 'function') syncPresetSelect();
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadStats();
+  loadJobs();
+  if (bulacanMode && typeof pollBulacanHeaderScrape === 'function') {
+    pollBulacanHeaderScrape();
+  } else if (typeof fetchSyncTelemetry === 'function') {
+    fetchSyncTelemetry();
+  }
+}
+
+function toggleBulacanIncludeQCButton() {
+  bulacanIncludeQC = !bulacanIncludeQC;
+  window.bulacanIncludeQC = bulacanIncludeQC;
+  persistSetting('bulacan_include_qc', bulacanIncludeQC ? '1' : '0');
+  syncFilterControlsUI();
+  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadStats();
+  loadJobs();
+}
+
+function toggleBulacanMode(checkbox) {
+  bulacanMode = Boolean(checkbox && checkbox.checked);
+  if (!bulacanMode) {
+    bulacanIncludeQC = false;
+    bulacanSubView = 'jobs';
+    persistSetting('bulacan_include_qc', '0');
+  }
+  window.bulacanIncludeQC = bulacanIncludeQC;
+  persistSetting('bulacan_mode', bulacanMode ? '1' : '0');
+  syncFilterControlsUI();
+  if (typeof syncPresetSelect === 'function') syncPresetSelect();
+  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadStats();
   loadJobs();
 }
 
@@ -4188,10 +4228,12 @@ function setBulacanSubView(view) {
 }
 
 function toggleBulacanIncludeQC(checkbox) {
-  bulacanIncludeQC = checkbox.checked;
+  bulacanIncludeQC = Boolean(checkbox && checkbox.checked);
   window.bulacanIncludeQC = bulacanIncludeQC;
   persistSetting('bulacan_include_qc', bulacanIncludeQC ? '1' : '0');
+  syncFilterControlsUI();
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadStats();
   loadJobs();
 }
 
@@ -4200,15 +4242,13 @@ function clearBulacanMode() {
   bulacanIncludeQC = false;
   bulacanSubView = 'jobs';
   window.bulacanIncludeQC = false;
-  const chk = document.getElementById('bulacan-mode-checkbox');
-  if (chk) chk.checked = false;
-  const qcChk = document.getElementById('bulacan-qc-checkbox');
-  if (qcChk) qcChk.checked = false;
   persistSetting('bulacan_mode', '0');
   persistSetting('bulacan_include_qc', '0');
   syncFilterControlsUI();
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadStats();
   loadJobs();
+  if (typeof fetchSyncTelemetry === 'function') fetchSyncTelemetry();
 }
 
 function updateClearSearchBtn() {

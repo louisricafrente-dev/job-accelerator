@@ -382,6 +382,12 @@ class Aggregator:
                 if dropped_cnt > 0:
                     self.log_event(f"[Filter Engine] Screened {len(all_jobs)} harvested listings: blocked {dropped_cnt} outside the connector's date window or relevance rules; verified {len(relevant_jobs)} opportunities (Asia/Manila calendar dates).")
                 added, skipped = insert_jobs(self.db_path, relevant_jobs)
+                if added > 0:
+                    try:
+                        from src.bulacan_outreach import sync_companies_from_jobs
+                        sync_companies_from_jobs(self.db_path, include_full_qc=True, limit=150)
+                    except Exception:
+                        pass
                 self.log_event(f"[Database] Synchronized {len(relevant_jobs)} listings: +{added} new opportunities, {skipped} existing/cross-board merged.")
             except Exception as e:
                 added, skipped = 0, 0

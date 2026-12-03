@@ -446,6 +446,12 @@ def run_batch(aggregator, queries, budget_seconds=150, workers=12, cycle_id=None
                         ) if combined_jobs else (0, 0)
                         result["added"] += added
                         result["skipped"] += skipped
+                        if added > 0:
+                            try:
+                                from src.bulacan_outreach import sync_companies_from_jobs
+                                sync_companies_from_jobs(aggregator.db_path, include_full_qc=True, limit=150)
+                            except Exception:
+                                pass
                     except Exception as exc:
                         ingestion_failed = True
                         save_error = f"Database ingestion failed: {exc}"

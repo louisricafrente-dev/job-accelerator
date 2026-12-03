@@ -13,7 +13,7 @@ from src.bulacan_outreach import (
     update_outreach_company,
     upsert_outreach_company,
 )
-from src.database import get_jobs, init_db, insert_jobs
+from src.database import get_jobs, get_stats, init_db, insert_jobs
 from src.models import Job
 
 
@@ -62,6 +62,9 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
         # Normal mode keeps all 4 jobs intact
         all_jobs = get_jobs(self.db_path, status="new")
         self.assertEqual(len(all_jobs), 4)
+        self.assertEqual(get_stats(self.db_path)["new"], 4)
+        self.assertEqual(get_stats(self.db_path, bulacan_mode=True, bulacan_include_qc=False)["new"], 2)
+        self.assertEqual(get_stats(self.db_path, bulacan_mode=True, bulacan_include_qc=True)["new"], 3)
 
         # Bulacan Mode (1-Ride default) returns SJDM + Fairview only
         bulacan_1ride = get_jobs(self.db_path, status="new", bulacan_mode=True, bulacan_include_qc=False)

@@ -24,6 +24,13 @@
         <div class="brand-badge" title="Job Application Accelerator — Multi-Platform Aggregator">
           <h1 class="brand-name">Job Accelerator</h1>
         </div>
+        <div class="bulacan-header-mode" role="group" aria-label="Region Mode">
+          <button type="button" id="bulacan-mode-btn" class="bulacan-mode-pill" onclick="toggleBulacanModeButton()" aria-pressed="false" title="Switch entire dashboard to Near-Bulacan / SJDM 1-Ride Mode">
+            <span class="bulacan-mode-dot" aria-hidden="true"></span>
+            <span>Bulacan Mode</span>
+          </button>
+          <button type="button" id="bulacan-qc-toggle" class="bulacan-qc-pill" onclick="toggleBulacanIncludeQCButton()" aria-pressed="false" hidden title="Include broader Quezon City (Cubao, Eastwood, Vertis North)">+ Full QC</button>
+        </div>
       </div>
 
       <!-- Quick Status Segmented Nav -->
@@ -317,18 +324,6 @@
             <input type="checkbox" id="remote-only-checkbox" onchange="toggleRemoteOnly(this)">
             <span class="switch-box"></span>
             <span class="switch-text">Remote Only</span>
-          </label>
-
-          <label class="toggle-switch-label" title="Bulacan Mode: Filter to SJDM, Bulacan, Fairview, Novaliches, Caloocan, Commonwealth (UP TechnoHub), Valenzuela">
-            <input type="checkbox" id="bulacan-mode-checkbox" onchange="toggleBulacanMode(this)">
-            <span class="switch-box"></span>
-            <span class="switch-text">Bulacan Mode</span>
-          </label>
-
-          <label id="bulacan-qc-toggle" class="toggle-switch-label" style="display:none;" title="Expand Bulacan Mode to include broader Quezon City (Cubao, Eastwood, Vertis North)">
-            <input type="checkbox" id="bulacan-qc-checkbox" onchange="toggleBulacanIncludeQC(this)">
-            <span class="switch-box"></span>
-            <span class="switch-text">+ Full QC</span>
           </label>
 
           <label class="toggle-switch-label" title="Suppress senior and lead positions">
@@ -1263,9 +1258,9 @@
   </div>
   <button type="button" id="back-to-top" class="back-to-top" onclick="scrollBackToTop()" aria-label="Back to top" title="Back to top" hidden>↑</button>
 
-  <script src="/static/app.js?v=20261203-bulacan-v2"></script>
+  <script src="/static/app.js?v=20261203-bulacan-v3"></script>
   <script src="/static/gmail-hub.js?v=20261122-perf-v4"></script>
-  <script src="/static/bulacan-outreach.js?v=20261203-bulacan-v2"></script>
+  <script src="/static/bulacan-outreach.js?v=20261203-bulacan-v3"></script>
 </body>
 </html>
 

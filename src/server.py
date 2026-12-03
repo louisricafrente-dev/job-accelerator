@@ -727,7 +727,14 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         if auth_err:
             return auth_err
         target_db = resolve_target_db()
-        stats = get_stats(target_db, exclude_platforms=["Upwork", "Freelancer"])
+        bulacan_mode = bottle.request.query.get("bulacan_mode", "0") in ("1", "true", "True")
+        bulacan_include_qc = bottle.request.query.get("bulacan_include_qc", "0") in ("1", "true", "True")
+        stats = get_stats(
+            target_db,
+            exclude_platforms=["Upwork", "Freelancer"],
+            bulacan_mode=bulacan_mode,
+            bulacan_include_qc=bulacan_include_qc,
+        )
         bottle.response.content_type = "application/json"
         return json.dumps(stats)
 
