@@ -105,8 +105,6 @@ def get_default_connectors() -> List[BaseConnector]:
         RemoteOKConnector(),
         WeWorkRemotelyConnector(),
         ArcConnector(),
-        FreelancerConnector(),
-        UpworkConnector(),
         *video_connectors(),
     ]
 

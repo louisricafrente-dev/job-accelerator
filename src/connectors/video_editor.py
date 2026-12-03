@@ -118,7 +118,6 @@ class VideoEditorConnector(BaseConnector):
 
 def video_connectors():
     from src.connectors.ph_jobs import OnlineJobsConnector, JobStreetCatalogConnector
-    from src.connectors.remote_feed import FreelancerConnector
     from src.connectors.jobspy_adapter import JobSpyAdapter
     return [VideoEditorConnector(source) for source in (
-        OnlineJobsConnector(), FreelancerConnector(), JobSpyAdapter("Indeed", "indeed", 1), JobStreetCatalogConnector())]
+        OnlineJobsConnector(), JobSpyAdapter("Indeed", "indeed", 1), JobStreetCatalogConnector())]

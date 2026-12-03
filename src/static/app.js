@@ -107,6 +107,8 @@ let currentPlatform = 'All';
 let currentDateFilter = '7days';
 let hasSalaryOnly = false;
 let remoteOnly = false;
+let bulacanMode = false;
+let bulacanIncludeQC = false;
 let hideSenior = false;
 let filterBySkillsOnly = false;
 let vaTrainingEnabled = localStorage.getItem('job_accel_va_training_enabled') === 'true';
@@ -532,8 +534,15 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => {
   syncLocalOverridesToServer();
   flushPendingSettings();
-  loadStats();
-  loadJobs();
+  if (typeof invalidateStaleQueryCaches === 'function') {
+    invalidateStaleQueryCaches().then(() => {
+      loadStats();
+      loadJobs({ bypassCache: true });
+    });
+  } else {
+    loadStats();
+    loadJobs({ bypassCache: true });
+  }
 });
 
 async function checkAuthStatus() {
@@ -915,13 +924,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 
-const viewFilterKeys = new Set(['date_filter', 'role', 'experience_levels', 'platform', 'remote_only', 'hide_senior', 'has_salary_only', 'filter_skills_only']);
+const viewFilterKeys = new Set(['date_filter', 'role', 'experience_levels', 'platform', 'remote_only', 'bulacan_mode', 'bulacan_include_qc', 'hide_senior', 'has_salary_only', 'filter_skills_only']);
 function filterViewKey() { return currentViewMode === 'va' ? 'va' : currentStatus; }
 function rememberViewFilters() {
   const appFilterVal = document.getElementById('application-filter')?.value || 'all';
     const tagFilterVal = document.getElementById('tag-filter')?.value || 'all';
   viewFilters[filterViewKey()] = { date: currentDateFilter, role: currentRole, level: currentLevel,
-    platform: currentPlatform, remote: remoteOnly, senior: hideSenior, salary: hasSalaryOnly,
+    platform: currentPlatform, remote: remoteOnly, bulacan: bulacanMode, bulacanQC: bulacanIncludeQC, senior: hideSenior, salary: hasSalaryOnly,
     skills: filterBySkillsOnly, search: searchQuery, application: appFilterVal, tag: document.getElementById('tag-filter')?.value || 'all' };
   persistSetting('view_filters', JSON.stringify(viewFilters));
 }
@@ -930,7 +939,7 @@ function restoreViewFilters() {
   currentDateFilter = f.date || (['saved', 'applied'].includes(currentStatus) ? 'all' : '7days');
   currentRole = f.role || 'All'; currentLevel = f.level || 'All';
   selectedLevels = new Set(currentLevel.split(',')); currentPlatform = f.platform || 'All';
-  remoteOnly = Boolean(f.remote); hideSenior = Boolean(f.senior);
+  remoteOnly = Boolean(f.remote); bulacanMode = Boolean(f.bulacan); bulacanIncludeQC = Boolean(f.bulacanQC); hideSenior = Boolean(f.senior);
   hasSalaryOnly = Boolean(f.salary); filterBySkillsOnly = Boolean(f.skills);
   searchQuery = f.search || '';
   const input = document.getElementById('search-input');
@@ -1080,6 +1089,12 @@ async function loadAllUserSettings() {
   if (settings.remote_only !== undefined && settings.remote_only !== null) {
     remoteOnly = settings.remote_only === '1' || settings.remote_only === true || settings.remote_only === 'true';
   }
+  if (settings.bulacan_mode !== undefined && settings.bulacan_mode !== null) {
+    bulacanMode = settings.bulacan_mode === '1' || settings.bulacan_mode === true || settings.bulacan_mode === 'true';
+  }
+  if (settings.bulacan_include_qc !== undefined && settings.bulacan_include_qc !== null) {
+    bulacanIncludeQC = settings.bulacan_include_qc === '1' || settings.bulacan_include_qc === true || settings.bulacan_include_qc === 'true';
+  }
   if (settings.hide_senior !== undefined && settings.hide_senior !== null) {
     hideSenior = settings.hide_senior === '1' || settings.hide_senior === true || settings.hide_senior === 'true';
   }
@@ -1132,6 +1147,14 @@ function syncFilterControlsUI() {
 
   const remoteCb = document.getElementById('remote-only-checkbox');
   if (remoteCb) remoteCb.checked = remoteOnly;
+
+  const bulacanCb = document.getElementById('bulacan-mode-checkbox');
+  if (bulacanCb) bulacanCb.checked = bulacanMode;
+
+  const bulacanQcCb = document.getElementById('bulacan-qc-checkbox');
+  if (bulacanQcCb) bulacanQcCb.checked = bulacanIncludeQC;
+  const bulacanQcWrap = document.getElementById('bulacan-qc-toggle');
+  if (bulacanQcWrap) bulacanQcWrap.style.display = bulacanMode ? '' : 'none';
 
   const seniorCb = document.getElementById('hide-senior-checkbox');
   if (seniorCb) seniorCb.checked = hideSenior;
@@ -1480,6 +1503,44 @@ async function hydrateMemoryCacheFromIDB() {
   });
 }
 
+function isProtectedCacheKey(queryKey) {
+  return Boolean(queryKey && (queryKey.includes('status=saved') || queryKey.includes('status=applied')));
+}
+
+async function invalidateStaleQueryCaches({ includeProtected = false } = {}) {
+  for (const key of Array.from(serverQueryCache.keys())) {
+    if (!includeProtected && isProtectedCacheKey(key)) continue;
+    serverQueryCache.delete(key);
+    serverQueryCacheComplete.delete(key);
+    serverQueryCacheMeta.delete(key);
+  }
+  const db = await getIDBCache();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_CACHE_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_CACHE_STORE);
+      if (includeProtected) {
+        store.clear();
+      } else {
+        const req = store.openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) return;
+          if (!isProtectedCacheKey(cursor.value?.queryKey)) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 function cacheServerQuery(queryKey, jobs, complete, meta = null, syncToIDB = true) {
   serverQueryCache.delete(queryKey);
   serverQueryCacheComplete.delete(queryKey);
@@ -1603,6 +1664,9 @@ function findSupersetPreviewJobs(token, targetStatus, { isVA, isSavedView, isApp
         const hay = `${j.title || ''} ${j.company || ''} ${j.location || ''} ${j.role_category || ''} ${j.notes || ''}`.toLowerCase();
         return words.every(w => hay.includes(w));
       });
+    }
+    if (preview.length === 0 && !serverQueryCacheComplete.has(key)) {
+      continue;
     }
     return preview;
   }
@@ -1763,7 +1827,8 @@ function buildFilteredJobsFromRaw(rawServerJobs, { isVA, isSavedView, isAppliedV
   return jobs;
 }
 
-async function loadJobs() {
+async function loadJobs(options = {}) {
+  const bypassCache = Boolean(options && options.bypassCache);
   const sequence = ++loadJobsSequence;
   if (activeJobsController) activeJobsController.abort();
   const requestController = new AbortController();
@@ -1772,6 +1837,7 @@ async function loadJobs() {
   const feed = document.getElementById('job-feed');
   const loadingIndicator = document.getElementById('feed-loading-indicator');
   clearTimeout(loadingIndicatorTimer);
+  let renderedFromPreview = false;
 
   const handlingFilterRow = document.getElementById('application-filter-row');
   if (handlingFilterRow) handlingFilterRow.style.display = 'flex';
@@ -1802,6 +1868,10 @@ async function loadJobs() {
     });
     if (hasSalaryOnly) params.set('has_salary', '1');
     if (isVA || remoteOnly) params.set('remote_only', '1');
+    if (!isVA && bulacanMode) {
+      params.set('bulacan_mode', '1');
+      if (bulacanIncludeQC) params.set('bulacan_include_qc', '1');
+    }
     if (!isVA && hideSenior) params.set('hide_senior', '1');
     if (isVA || currentRole === 'All' || roleFamily(currentRole) === 'Virtual Assistant') {
       params.set('include_va', '1');
@@ -1824,12 +1894,12 @@ async function loadJobs() {
     feedQueryParamsString = baseParamsString;
     feedQueryKey = queryKey;
     feedLoadingMore = false;
-    let hasCached = serverQueryCache.has(queryKey);
-    let cachedIsComplete = serverQueryCacheComplete.has(queryKey);
-    let renderedFromPreview = false;
+    let hasCached = !bypassCache && serverQueryCache.has(queryKey);
+    let cachedIsComplete = !bypassCache && serverQueryCacheComplete.has(queryKey);
 
-    if (!hasCached) {
+    if (!bypassCache && !hasCached && typeof window !== 'undefined' && window.indexedDB) {
       const idbData = await getCachedQueryFromIDB(queryKey);
+      if (sequence !== loadJobsSequence || token !== currentSessionToken) return;
       if (idbData && Array.isArray(idbData.jobs) && idbData.jobs.length > 0) {
         cacheServerQuery(queryKey, idbData.jobs, idbData.complete, idbData.meta, false);
         hasCached = true;
@@ -1856,19 +1926,16 @@ async function loadJobs() {
       renderJobs();
       if (typeof updateCategoryChipCounts === 'function') updateCategoryChipCounts(cachedFiltered);
       updateSummaryText(feedHasMore ? Math.max(feedTotalMatches, cachedFiltered.length) : cachedFiltered.length);
-      if (loadingIndicator) loadingIndicator.hidden = true;
       if (feed?.classList) feed.classList.remove('is-filtering');
-      if (!cachedIsComplete) {
-        if (feed?.setAttribute) feed.setAttribute('aria-busy', 'true');
-        loadingIndicatorTimer = setTimeout(() => {
-          if (sequence === loadJobsSequence && token === currentSessionToken && loadingIndicator) {
-            loadingIndicator.hidden = false;
-          }
-        }, 180);
-      }
+      if (feed?.setAttribute) feed.setAttribute('aria-busy', 'true');
+      loadingIndicatorTimer = setTimeout(() => {
+        if (sequence === loadJobsSequence && token === currentSessionToken && loadingIndicator) {
+          loadingIndicator.hidden = false;
+        }
+      }, 180);
       renderedFromPreview = true;
     } else {
-      const supersetPreview = findSupersetPreviewJobs(token, currentStatus, { isVA, isSavedView, isAppliedView });
+      const supersetPreview = bypassCache ? null : findSupersetPreviewJobs(token, currentStatus, { isVA, isSavedView, isAppliedView });
       if (supersetPreview !== null) {
         jobsList = supersetPreview;
         selectedIndex = 0;
@@ -1918,15 +1985,34 @@ async function loadJobs() {
       const visibleIds = new Set(jobs.map(j => j.id));
       selectedJobIds = new Set([...selectedJobIds].filter(id => visibleIds.has(id)));
     }
+    const existingStaleBanner = document.getElementById('stale-cache-banner');
+    if (existingStaleBanner?.remove) existingStaleBanner.remove();
     renderJobs();
     if (typeof updateCategoryChipCounts === 'function') updateCategoryChipCounts(jobs);
     updateSummaryText(pageHasMore ? Math.max(feedTotalMatches, jobs.length) : jobs.length);
+    if (filterBySkillsOnly && userStack.trim() && jobs.length === 0 && feedHasMore) {
+      fetchNextJobsPage(FEED_BATCH_SIZE);
+    }
     prefetchSiblingStatusTabs(token);
   } catch (err) {
     if (sequence !== loadJobsSequence || token !== currentSessionToken) return;
     if (err?.name === 'AbortError' && requestController.signal.aborted) return;
     if (renderedFromPreview) {
       console.warn('Background revalidation failed; keeping cached opportunities visible:', err);
+      const staleHtml = `
+        <div id="stale-cache-banner" class="va-view-header stale-cache-banner" role="status" aria-live="polite" style="border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.08);">
+          <span class="va-view-text">Showing locally cached results — couldn't refresh latest data from server.</span>
+          <button type="button" class="btn-return-tech" onclick="loadJobs({ bypassCache: true })">Retry</button>
+        </div>`;
+      if (feed) {
+        const existing = document.getElementById('stale-cache-banner');
+        if (existing?.remove) existing.remove();
+        if (typeof feed.insertAdjacentHTML === 'function') {
+          feed.insertAdjacentHTML('afterbegin', staleHtml);
+        } else {
+          feed.innerHTML = staleHtml + (feed.innerHTML || '');
+        }
+      }
       return;
     }
     const hostHint = (typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(location.hostname || ''))
@@ -2973,6 +3059,9 @@ function getActiveFilterEntries() {
   if (remoteOnly) {
     activeFilters.push({ label: 'Remote Only', action: 'clearRemoteOnly()' });
   }
+  if (bulacanMode) {
+    activeFilters.push({ label: bulacanIncludeQC ? 'Bulacan Mode (+ Full QC)' : 'Bulacan Mode (1-Ride)', action: 'clearBulacanMode()' });
+  }
   if (hideSenior) {
     activeFilters.push({ label: 'Exclude Senior', action: 'clearHideSenior()' });
   }
@@ -3137,6 +3226,17 @@ function resetAllFeedFilters() {
     if (chk) chk.checked = false;
   }
 
+  if (bulacanMode || bulacanIncludeQC) {
+    bulacanMode = false;
+    bulacanIncludeQC = false;
+    const chk = document.getElementById('bulacan-mode-checkbox');
+    if (chk) chk.checked = false;
+    const qcChk = document.getElementById('bulacan-qc-checkbox');
+    if (qcChk) qcChk.checked = false;
+    const qcWrap = document.getElementById('bulacan-qc-toggle');
+    if (qcWrap) qcWrap.style.display = 'none';
+  }
+
   if (hideSenior) {
     hideSenior = false;
     const chk = document.getElementById('hide-senior-checkbox');
@@ -3149,6 +3249,8 @@ function resetAllFeedFilters() {
   persistSetting('role', 'All');
   persistSetting('platform', 'All');
   persistSetting('remote_only', 'false');
+  persistSetting('bulacan_mode', '0');
+  persistSetting('bulacan_include_qc', '0');
   persistSetting('hide_senior', 'false');
   persistSetting('has_salary_only', 'false');
   persistSetting('filter_skills_only', 'false');
@@ -3665,8 +3767,11 @@ async function triggerSync(action = 'restart') {
       if (data.progress) {
         sessionAdded += data.added || 0;
         if (typeof renderTelemetry === 'function') renderTelemetry(data);
+        if ((data.added || 0) > 0 && typeof invalidateStaleQueryCaches === 'function') {
+          await invalidateStaleQueryCaches();
+        }
         await loadStats();
-        await loadJobs();
+        await loadJobs({ bypassCache: (data.added || 0) > 0 });
         if (data.progress.has_more && data.progress.can_continue === true) {
           if (txt) txt.textContent = 'Continuing sync...';
           continue;
@@ -3678,8 +3783,9 @@ async function triggerSync(action = 'restart') {
       if (data.status === 'ok') {
         stopSyncIndicator();
         showToast(`Sync complete! +${data.added || 0} new jobs.`);
+        if (typeof invalidateStaleQueryCaches === 'function') await invalidateStaleQueryCaches();
         await loadStats();
-        await loadJobs();
+        await loadJobs({ bypassCache: true });
         return;
       }
       if (data.status === 'already_syncing') {
@@ -3723,8 +3829,15 @@ function checkSyncCompletion(data) {
   } else {
     showToast(`Sync complete: ${added} new jobs found, ${skipped} existing listings updated.`);
   }
-  loadStats();
-  loadJobs();
+  if (typeof invalidateStaleQueryCaches === 'function') {
+    invalidateStaleQueryCaches().then(() => {
+      loadStats();
+      loadJobs({ bypassCache: true });
+    });
+  } else {
+    loadStats();
+    loadJobs({ bypassCache: true });
+  }
 }
 
 function batchSyncMessage(result) {
@@ -3869,6 +3982,7 @@ function setStatus(status, elem) {
   currentStatus = status;
 
   const gmailContainer = document.getElementById('gmail-hub-container');
+  const bulacanContainer = document.getElementById('bulacan-outreach-container');
   const controlDeck = document.querySelector('.control-deck');
   const jobFeed = document.getElementById('job-feed');
   const feedWorkspace = document.getElementById('feed-workspace');
@@ -3881,7 +3995,7 @@ function setStatus(status, elem) {
   document.querySelectorAll('.status-nav .status-tab').forEach(t => t.classList.remove('active'));
   if (elem) elem.classList.add('active');
 
-  if (status === 'gmail') {
+  if (status === 'gmail' || status === 'bulacan') {
     if (elem) elem.scrollIntoView({block: 'nearest', inline: 'nearest'});
     if (controlDeck) controlDeck.style.display = 'none';
     if (jobFeed) jobFeed.style.display = 'none';
@@ -3890,14 +4004,17 @@ function setStatus(status, elem) {
     if (pipelineHeader) pipelineHeader.style.display = 'none';
     if (syncActivity) syncActivity.style.display = 'none';
     if (stageFilterRow) stageFilterRow.style.display = 'none';
-    if (gmailContainer) gmailContainer.style.display = 'block';
-    persistSetting('status', 'gmail');
-    loadGmailHub();
+    if (gmailContainer) gmailContainer.style.display = status === 'gmail' ? 'block' : 'none';
+    if (bulacanContainer) bulacanContainer.style.display = status === 'bulacan' ? 'block' : 'none';
+    persistSetting('status', status);
+    if (status === 'gmail') loadGmailHub();
+    if (status === 'bulacan' && typeof loadBulacanOutreach === 'function') loadBulacanOutreach();
     return;
   }
 
-  // Restore main workspace when navigating away from Gmail
+  // Restore main workspace when navigating away from Gmail / Bulacan Outreach
   if (gmailContainer) gmailContainer.style.display = 'none';
+  if (bulacanContainer) bulacanContainer.style.display = 'none';
   if (controlDeck) controlDeck.style.display = '';
   if (feedWorkspace) feedWorkspace.style.display = '';
   if (jobFeed) jobFeed.style.display = '';
@@ -4024,6 +4141,44 @@ function toggleRemoteOnly(checkbox) {
   remoteOnly = checkbox.checked;
   persistSetting('remote_only', remoteOnly ? '1' : '0');
   if (typeof syncPresetSelect === 'function') syncPresetSelect();
+  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadJobs();
+}
+
+function toggleBulacanMode(checkbox) {
+  bulacanMode = checkbox.checked;
+  const qcWrap = document.getElementById('bulacan-qc-toggle');
+  if (qcWrap) qcWrap.style.display = bulacanMode ? '' : 'none';
+  if (!bulacanMode) {
+    bulacanIncludeQC = false;
+    const qcChk = document.getElementById('bulacan-qc-checkbox');
+    if (qcChk) qcChk.checked = false;
+    persistSetting('bulacan_include_qc', '0');
+  }
+  persistSetting('bulacan_mode', bulacanMode ? '1' : '0');
+  if (typeof syncPresetSelect === 'function') syncPresetSelect();
+  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadJobs();
+}
+
+function toggleBulacanIncludeQC(checkbox) {
+  bulacanIncludeQC = checkbox.checked;
+  persistSetting('bulacan_include_qc', bulacanIncludeQC ? '1' : '0');
+  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
+  loadJobs();
+}
+
+function clearBulacanMode() {
+  bulacanMode = false;
+  bulacanIncludeQC = false;
+  const chk = document.getElementById('bulacan-mode-checkbox');
+  if (chk) chk.checked = false;
+  const qcChk = document.getElementById('bulacan-qc-checkbox');
+  if (qcChk) qcChk.checked = false;
+  const qcWrap = document.getElementById('bulacan-qc-toggle');
+  if (qcWrap) qcWrap.style.display = 'none';
+  persistSetting('bulacan_mode', '0');
+  persistSetting('bulacan_include_qc', '0');
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
   loadJobs();
 }
@@ -4626,7 +4781,7 @@ const MONITORED_BOARDS = [
   { key: 'Ashby', label: 'Ashby Direct', domain: 'api.ashbyhq.com', type: 'Global Remote ATS' },
   { key: 'Workable', label: 'Workable PH Direct', domain: 'apply.workable.com', type: 'PH Employer ATS' },
   { key: 'Talent.com PH', label: 'Talent.com PH', domain: 'ph.talent.com', type: 'PH Job Aggregator' },
-  ...['OnlineJobs.ph', 'Freelancer', 'Indeed', 'JobStreet'].map(source => ({key: `${source} (Video Editor)`, label: `${source} - Video Editor`, domain: source, type: 'Basic CapCut / 7 days'})),
+  ...['OnlineJobs.ph', 'Indeed', 'JobStreet'].map(source => ({key: `${source} (Video Editor)`, label: `${source} - Video Editor`, domain: source, type: 'Basic CapCut / 7 days'})),
   { key: 'JobStreet', label: 'JobStreet PH', domain: 'jobstreet.com.ph', type: 'HTML/Live' },
   { key: 'OnlineJobs.ph', label: 'OnlineJobs.ph', domain: 'onlinejobs.ph', type: 'Direct Client PH' },
   { key: 'Indeed', label: 'Indeed PH', domain: 'ph.indeed.com', type: 'Live Feed' },
@@ -4640,8 +4795,6 @@ const MONITORED_BOARDS = [
   { key: 'We Work Remotely', label: 'We Work Remotely', domain: 'weworkremotely.com', type: 'RSS/Atom' },
   { key: 'Arc', label: 'Arc Dev', domain: 'arc.dev', type: 'Global Remote' },
   { key: 'Jobicy', label: 'Jobicy', domain: 'jobicy.com/api', type: 'Remote jobs API' },
-  { key: 'Freelancer', label: 'Freelancer', domain: 'freelancer.com', type: 'Direct Contract' },
-  { key: 'Upwork', label: 'Upwork', domain: 'upwork.com', type: 'Direct Contract' },
   { key: 'Wellfound', label: 'Wellfound', domain: 'wellfound.com', type: 'Tech Startups' },
   { key: 'Foundit.ph', label: 'Foundit PH', domain: 'foundit.com.ph', type: 'PH Job Portal' },
   { key: 'VirtualStaff.ph', label: 'VirtualStaff.ph', domain: 'virtualstaff.ph', type: 'Direct Client PH' },

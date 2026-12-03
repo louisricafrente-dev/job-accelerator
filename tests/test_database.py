@@ -767,6 +767,39 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual([j["id"] for j in get_jobs(self.db_path, status="saved", tag_filter="CAPTCHA")], [first_id])
         self.assertEqual([j["id"] for j in get_jobs(self.db_path, status="saved", application_handling="needs_human")], [first_id])
 
+    def test_role_predicate_compact_sql_and_no_internal_column_leak(self):
+        from src.role_filters import role_predicate
+        for role in ("Software Development", "Web/Software Dev", "Data/AI/ML"):
+            sql, params = role_predicate(role, title_col="_norm_title")
+            self.assertLess(len(sql), 10000, f"{role} predicate SQL should stay compact, got {len(sql)} chars")
+            self.assertEqual(sql.count("replace("), 0, f"{role} predicate must reuse precomputed title_col")
+            # Enforce Turso's SQLITE_MAX_EXPR_DEPTH=100 limit by testing against a local SQLite connection
+            # or checking balanced paren depth (<= 30).
+            max_depth = 0
+            cur = 0
+            for ch in sql:
+                if ch == "(":
+                    cur += 1
+                    if cur > max_depth:
+                        max_depth = cur
+                elif ch == ")":
+                    cur -= 1
+            self.assertLessEqual(max_depth, 25, f"{role} balanced expr depth {max_depth} too deep for Turso")
+
+        jobs = [
+            Job(title="Junior React Developer", company="Co", location="Remote", platform="LinkedIn",
+                tier=1, job_url="https://example.com/compact/1", date_posted="2026-12-01"),
+            Job(title="QA Automation Engineer", company="Co", location="Remote", platform="LinkedIn",
+                tier=1, job_url="https://example.com/compact/2", date_posted="2026-12-01"),
+            Job(title="Senior Backend Python Developer", company="Co", location="Remote", platform="LinkedIn",
+                tier=1, job_url="https://example.com/compact/3", date_posted="2026-11-30"),
+        ]
+        insert_jobs(self.db_path, jobs)
+        rows = get_jobs(self.db_path, status="new", role_category="Software Development", with_total=True, limit=1, offset=0)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["matching_total"], 2)
+        self.assertNotIn("_norm_title", rows[0])
+
 if __name__ == "__main__":
     unittest.main()
 

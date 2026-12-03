@@ -59,7 +59,7 @@ class TestVideoRules(unittest.TestCase):
 
     def test_factory_does_not_mutate_standard_sources(self):
         boards = video_connectors()
-        self.assertEqual({b.source.platform for b in boards}, {"OnlineJobs.ph", "Freelancer", "Indeed", "JobStreet"})
+        self.assertEqual({b.source.platform for b in boards}, {"OnlineJobs.ph", "Indeed", "JobStreet"})
         self.assertTrue(all(b.source.window_days == 1 for b in boards))
         self.assertEqual(OnlineJobsConnector().window_days, 1)
         self.assertFalse(OnlineJobsConnector().video_editor_mode)

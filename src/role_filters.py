@@ -196,20 +196,54 @@ SOFTWARE_DEV_DIRECT_SUBROLES = (
 )
 
 
-def _raw_pattern_predicate(role):
+def _balanced_or(terms):
+    """Join SQL boolean terms into a balanced binary tree to keep SQLite expr depth <= ~12 (Turso max 100)."""
+    nodes = list(terms)
+    if not nodes:
+        return "0"
+    while len(nodes) > 1:
+        next_level = []
+        for i in range(0, len(nodes), 2):
+            if i + 1 < len(nodes):
+                next_level.append(f"({nodes[i]} OR {nodes[i + 1]})")
+            else:
+                next_level.append(nodes[i])
+        nodes = next_level
+    return nodes[0]
+
+
+def _raw_pattern_predicate(role, title_col=TITLE):
     patterns = PATTERNS.get(role, [])
-    sql = "(role_category = ?" + "".join(f" OR {TITLE} GLOB ?" for _ in patterns) + ")"
-    return sql, [role, *patterns]
+    terms = ["role_category = ?", *(f"{title_col} GLOB ?" for _ in patterns)]
+    return f"({_balanced_or(terms)})", [role, *patterns]
 
 
-def role_predicate(role):
-    sql, params = _role_predicate(role)
+def _raw_members_predicate(roles, title_col=TITLE, extra_globs=()):
+    cats = list(dict.fromkeys(roles))
+    globs = []
+    seen = set()
+    for r in cats:
+        for g in PATTERNS.get(r, []):
+            if g not in seen:
+                seen.add(g)
+                globs.append(g)
+    for g in extra_globs:
+        if g not in seen:
+            seen.add(g)
+            globs.append(g)
+    cat_sql = "role_category = ?" if len(cats) == 1 else f"role_category IN ({','.join('?' for _ in cats)})"
+    terms = [cat_sql, *(f"{title_col} GLOB ?" for _ in globs)]
+    return f"({_balanced_or(terms)})", [*cats, *globs]
+
+
+def role_predicate(role, title_col=TITLE):
+    sql, params = _role_predicate(role, title_col=title_col)
     if role not in VIDEO_ROLES:
         sql = f"({sql} AND role_category != 'Video Editor')"
     return sql, params
 
 
-def _role_predicate(role):
+def _role_predicate(role, title_col=TITLE):
     role = ALIASES.get(role, role)
     if role == "Video Editor":
         return "(role_category = ?)", [role]
@@ -224,44 +258,60 @@ def _role_predicate(role):
         sql = "(role_category = 'Video Editor' AND (" + " OR ".join(f"{text_expr} GLOB ?" for _ in globs) + " OR lower(title) GLOB ?))"
         return sql, [*globs, "*video editor*"]
     if role == "Virtual Assistant":
-        parts = [_raw_pattern_predicate(member) for member in VA_MEMBERS]
-        sql = "(role_category = ?" + "".join(f" OR {TITLE} GLOB ?" for _ in PATTERNS[role])
-        sql += " OR " + " OR ".join(part for part, _ in parts) + ")"
-        return sql, [role, *PATTERNS[role], *[p for _, params in parts for p in params]]
+        return _raw_members_predicate((role, *VA_MEMBERS), title_col=title_col)
     if role == "Web/Software Dev":
-        sql, params = _role_predicate("Software Development")
+        sql, params = _role_predicate("Software Development", title_col=title_col)
         for pattern in PHYSICAL_DEV_NEGATIVE_GLOBS:
-            sql += f" AND NOT {TITLE} GLOB ?"
+            sql += f" AND NOT {title_col} GLOB ?"
             params.append(pattern)
         return f"({sql})", params
     if role == "IT / Cloud / Infrastructure":
-        parts = [_raw_pattern_predicate(member) for member in IT_CLOUD_MEMBERS]
-        support_sql, support_params = _raw_pattern_predicate("Technical Support")
-        return "((" + " OR ".join(sql for sql, _ in parts) + ") AND NOT " + support_sql + ")", [p for _, values in parts for p in values] + support_params
+        pos_sql, pos_params = _raw_members_predicate(IT_CLOUD_MEMBERS, title_col=title_col)
+        support_sql, support_params = _raw_pattern_predicate("Technical Support", title_col=title_col)
+        return f"({pos_sql} AND NOT {support_sql})", pos_params + support_params
     if role == "Data/AI/ML":
-        members = ["Data Analyst", "Data Science", "Data Engineering", "AI / ML", "Business / Systems Analyst", "Analyst"]
-        parts = [role_predicate(member) for member in members]
-        ai_sql, ai_params = _raw_pattern_predicate("AI Development")
-        return "((" + " OR ".join(sql for sql, _ in parts) + ") AND NOT " + ai_sql + ")", [p for _, params in parts for p in params] + ai_params
+        # Data Analyst & Analyst share the same non-BA/non-AI-Dev exclusions;
+        # Business / Systems Analyst is in the union, and AI Development is excluded at the outer level.
+        direct_members = ("Data Science", "Data Engineering", "AI / ML", "Business / Systems Analyst")
+        direct_sql, direct_params = _raw_members_predicate(direct_members, title_col=title_col)
+        analyst_pos_sql, analyst_pos_params = _raw_members_predicate(("Data Analyst", "Analyst"), title_col=title_col)
+        analyst_neg_sql, analyst_neg_params = _raw_members_predicate(
+            ("IT Support", "Technical Support", "Cybersecurity"), title_col=title_col
+        )
+        qa_sql, qa_params = _role_predicate("QA / Testing", title_col=title_col)
+        ai_sql, ai_params = _raw_pattern_predicate("AI Development", title_col=title_col)
+        analyst_sql = f"({analyst_pos_sql} AND NOT {qa_sql} AND NOT {analyst_neg_sql})"
+        return (
+            f"(({direct_sql} OR {analyst_sql}) AND NOT {ai_sql})",
+            direct_params + analyst_pos_params + qa_params + analyst_neg_params + ai_params,
+        )
     if role == "Software Development":
         members = (*SOFTWARE_DEV_DIRECT_SUBROLES, "Frontend", "Backend", "Full Stack", "Mobile", "AI Development")
-        parts = [_raw_pattern_predicate(member) for member in members]
-        seen_globs = {p for _, values in parts for p in values[1:]}
-        extra_globs = [
-            g for g in (
-                "* software engineer *", "* software developer *", "* web developer *",
-                "* programmer *", "* developer *", "* software development *",
-                "* software engineering *", "* graduate engineer *", "* associate engineer *"
-            ) if g not in seen_globs
-        ]
-        sql = "(" + " OR ".join(s for s, _ in parts) + "".join(f" OR {TITLE} GLOB ?" for _ in extra_globs) + ")"
-        params = [p for _, values in parts for p in values] + extra_globs
-        for excluded in SOFTWARE_DEV_EXCLUSIONS:
-            negative, values = _role_predicate(excluded)
-            sql += f" AND NOT {negative}"
-            params.extend(values)
-        return f"({sql})", params
-    sql, params = _raw_pattern_predicate(role)
+        extra_globs = (
+            "* software engineer *", "* software developer *", "* web developer *",
+            "* programmer *", "* developer *", "* software development *",
+            "* software engineering *", "* graduate engineer *", "* associate engineer *"
+        )
+        pos_sql, pos_params = _raw_members_predicate(members, title_col=title_col, extra_globs=extra_globs)
+        # Merge all simple exclusions without inner carve-outs into one deduplicated NOT predicate.
+        # Note: Technical Support is excluded here, so (IT_CLOUD AND NOT TechSupport) OR TechSupport == IT_CLOUD OR TechSupport.
+        simple_exclusions = (
+            *IT_CLOUD_MEMBERS, "Technical Support", "Cybersecurity",
+            "Data Science", "Data Engineering", "Virtual Assistant", *VA_MEMBERS,
+            "Business / Systems Analyst",
+        )
+        neg_simple_sql, neg_simple_params = _raw_members_predicate(simple_exclusions, title_col=title_col)
+        qa_sql, qa_params = _role_predicate("QA / Testing", title_col=title_col)
+        # Data Analyst's other exclusions are already covered by qa_sql and neg_simple_sql;
+        # only its AI Development carve-out remains distinct.
+        da_raw_sql, da_raw_params = _raw_pattern_predicate("Data Analyst", title_col=title_col)
+        ai_raw_sql, ai_raw_params = _raw_pattern_predicate("AI Development", title_col=title_col)
+        da_sql = f"({da_raw_sql} AND NOT {ai_raw_sql})"
+        return (
+            f"({pos_sql} AND NOT {neg_simple_sql} AND NOT {qa_sql} AND NOT {da_sql})",
+            pos_params + neg_simple_params + qa_params + da_raw_params + ai_raw_params,
+        )
+    sql, params = _raw_pattern_predicate(role, title_col=title_col)
     # Language keywords alone do not make mobile/testing/data jobs backend roles.
     exclusions = []
     if role in IT_CLOUD_MEMBERS:
@@ -277,26 +327,26 @@ def _role_predicate(role):
     elif role in ("Data Analyst", "Analyst"):
         exclusions = ["QA / Testing", "IT Support", "Technical Support", "Cybersecurity", "Business / Systems Analyst", "AI Development"]
     for excluded in exclusions:
-        negative, values = _role_predicate(excluded)
+        negative, values = _role_predicate(excluded, title_col=title_col)
         sql += f" AND NOT {negative}"
         params.extend(values)
     if role in SOFTWARE_DEV_DIRECT_SUBROLES:
         for pattern in PHYSICAL_DEV_NEGATIVE_GLOBS:
-            sql += f" AND NOT {TITLE} GLOB ?"
+            sql += f" AND NOT {title_col} GLOB ?"
             params.append(pattern)
     if role in QA_ROLES:
         for pattern in QA_NEGATIVE_GLOBS:
-            sql += f" AND NOT {TITLE} GLOB ?"
+            sql += f" AND NOT {title_col} GLOB ?"
             params.append(pattern)
     if role == "Manual QA":
         for pattern in (
             "* automation *", "* sdet *", "* android qa *", "* ios qa *",
             "* mobile qa *", "* api qa *", "* api test*", "* performance *", "* security *"
         ):
-            sql += f" AND NOT {TITLE} GLOB ?"
+            sql += f" AND NOT {title_col} GLOB ?"
             params.append(pattern)
     if role == "AI / ML":
         for pattern in ["* marketer *", "* copywriter *", "* recruiter *", "* bookkeeper *"]:
-            sql += f" AND NOT {TITLE} GLOB ?"
+            sql += f" AND NOT {title_col} GLOB ?"
             params.append(pattern)
     return f"({sql})", params

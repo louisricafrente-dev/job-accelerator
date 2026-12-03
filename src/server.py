@@ -25,13 +25,17 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
     app = bottle.Bottle()
     from src.gmail_hub import init_hub
     init_hub(db_path)
+    from src.action_cards import init_action_cards
+    init_action_cards(db_path)
+    from src.bulacan_outreach import init_bulacan_outreach
+    init_bulacan_outreach(db_path)
     aggregator = Aggregator(db_path=db_path)
     from src.execution_dispatch import enabled as database_execution
 
     # Pre-initialize master admin TOTP secret so it exists in database
     get_or_create_admin_totp_secret(db_path)
 
-    public_settings = {"view_filters", "target_stack", "filter_skills_only", "has_salary_only", "remote_only", "hide_senior", "date_filter", "role", "experience_levels", "status", "platform", "va_training_enabled", "auto_sync_enabled", "proxy_list", "proxy_mode", "custom_presets"}
+    public_settings = {"view_filters", "target_stack", "filter_skills_only", "has_salary_only", "remote_only", "bulacan_mode", "bulacan_include_qc", "hide_senior", "date_filter", "role", "experience_levels", "status", "platform", "va_training_enabled", "auto_sync_enabled", "proxy_list", "proxy_mode", "custom_presets"}
     guest_settings = public_settings - {"auto_sync_enabled", "proxy_list", "proxy_mode"}
 
     @app.error(400)
@@ -282,6 +286,8 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         date_filter = bottle.request.query.get("date_filter", "all")
         has_salary = bottle.request.query.get("has_salary", "0") in ("1", "true", "True")
         remote_only = bottle.request.query.get("remote_only", "0") in ("1", "true", "True")
+        bulacan_mode = bottle.request.query.get("bulacan_mode", "0") in ("1", "true", "True")
+        bulacan_include_qc = bottle.request.query.get("bulacan_include_qc", "0") in ("1", "true", "True")
         hide_senior = bottle.request.query.get("hide_senior", "0") in ("1", "true", "True")
         include_va = bottle.request.query.get("include_va", "0") in ("1", "true", "True")
         platform = bottle.request.query.get("platform", "All")
@@ -298,6 +304,8 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             bottle.abort(400, "Invalid pagination")
 
         include_total = bottle.request.query.get("include_total", "1" if offset == 0 else "0") not in ("0", "false", "False")
+
+        exclude_platforms = ["Upwork", "Freelancer"] if (platform == "All" and status != "applied") else None
 
         if include_total:
             jobs = get_jobs(
@@ -319,6 +327,9 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
                 pipeline_stage=pipeline_stage,
                 tag_filter=tag_filter,
                 application_handling=application_handling,
+                exclude_platforms=exclude_platforms,
+                bulacan_mode=bulacan_mode,
+                bulacan_include_qc=bulacan_include_qc,
             )
             total = jobs[0]["matching_total"] if jobs else 0
             for job in jobs:
@@ -344,11 +355,19 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
                 pipeline_stage=pipeline_stage,
                 tag_filter=tag_filter,
                 application_handling=application_handling,
+                exclude_platforms=exclude_platforms,
+                bulacan_mode=bulacan_mode,
+                bulacan_include_qc=bulacan_include_qc,
             )
             has_more = len(jobs) > limit
             if has_more:
                 jobs = jobs[:limit]
             total = offset + len(jobs) + (1 if has_more else 0)
+
+        if bulacan_mode and jobs:
+            from src.bulacan_outreach import classify_bulacan_tier
+            for job in jobs:
+                job["bulacan_tier"] = classify_bulacan_tier(job.get("location", ""), job.get("title", ""))
 
         bottle.response.content_type = "application/json"
         return json.dumps({"jobs": jobs, "count": len(jobs), "total": total, "has_more": has_more})
@@ -446,13 +465,269 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             bottle.response.status = 503
             return {"error": "Cloud scan could not be queued. Retry later."}
 
+    # -------------------------------------------------------------------------
+    # MOBILE ACTION CARDS API (JA ACTION CARDS ANDROID APP & AI SKILL)
+    # -------------------------------------------------------------------------
+    @app.route("/api/action-cards", method=["GET", "OPTIONS"])
+    def api_get_action_cards():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.action_cards import list_unified_cards
+        status_filter = bottle.request.query.get("status", "pending")
+        source_filter = bottle.request.query.get("source", "all")
+        include_checked_skip = bottle.request.query.get("include_checked_skip", "0") in ("1", "true", "True")
+        try:
+            limit = max(1, min(300, int(bottle.request.query.get("limit", "100"))))
+        except ValueError:
+            limit = 100
+        bottle.response.content_type = "application/json"
+        return json.dumps(list_unified_cards(
+            target_db,
+            status_filter=status_filter,
+            source_filter=source_filter,
+            include_checked_skip=include_checked_skip,
+            limit=limit,
+        ))
+
+    @app.route("/api/action-cards", method="POST")
+    def api_create_action_card():
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.action_cards import upsert_card
+        data = bottle.request.json or {}
+        try:
+            card = upsert_card(target_db, data)
+        except ValueError as exc:
+            bottle.response.status = 400
+            return {"success": False, "error": str(exc)}
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": True, "card": card})
+
+    @app.route("/api/action-cards/<card_id>/done", method=["POST", "OPTIONS"])
+    def api_done_action_card(card_id: str):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.action_cards import mark_card_done
+        data = bottle.request.json or {}
+        done = bool(data.get("done", True))
+        note = str(data.get("note", "") or "")
+        mark_job_applied = bool(data.get("mark_job_applied", False))
+        res = mark_card_done(target_db, card_id, done=done, resolution_note=note, mark_job_applied=mark_job_applied)
+        if not res.get("success"):
+            bottle.response.status = 404
+        bottle.response.content_type = "application/json"
+        return json.dumps(res)
+
+    @app.route("/api/action-cards/<card_id>/schedule", method=["POST", "OPTIONS"])
+    def api_schedule_action_card(card_id: str):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.action_cards import schedule_card
+        data = bottle.request.json or {}
+        scheduled_at = str(data.get("scheduled_at", "") or "").strip()
+        deadline_text = str(data.get("deadline_text", "") or "").strip()
+        res = schedule_card(target_db, card_id, scheduled_at=scheduled_at, deadline_text=deadline_text)
+        bottle.response.content_type = "application/json"
+        return json.dumps(res)
+
+    @app.route("/api/action-cards/<card_id>", method=["DELETE", "OPTIONS"])
+    @app.route("/api/action-cards/<card_id>/delete", method=["POST", "OPTIONS"])
+    def api_delete_action_card(card_id: str):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.action_cards import delete_card
+        ok = delete_card(target_db, card_id)
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": ok, "id": card_id})
+
+    # -------------------------------------------------------------------------
+    # NEAR-BULACAN / 1-RIDE DIRECT COMPANY OUTREACH API
+    # -------------------------------------------------------------------------
+    @app.route("/api/outreach/companies", method=["GET", "OPTIONS"])
+    def api_get_outreach_companies():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import list_outreach_companies
+        status_f = bottle.request.query.get("status", "all")
+        tier_f = bottle.request.query.get("tier", "all")
+        cat_f = bottle.request.query.get("category", "all")
+        search_q = bottle.request.query.get("search", "")
+        has_email = bottle.request.query.get("has_email_only", "0") in ("1", "true", "True")
+        try:
+            limit = max(1, min(500, int(bottle.request.query.get("limit", "200"))))
+            offset = max(0, int(bottle.request.query.get("offset", "0")))
+        except ValueError:
+            bottle.abort(400, "Invalid pagination")
+        bottle.response.content_type = "application/json"
+        return json.dumps(list_outreach_companies(
+            target_db,
+            status=status_f,
+            tier=tier_f,
+            category=cat_f,
+            search=search_q,
+            has_email_only=has_email,
+            limit=limit,
+            offset=offset,
+        ))
+
+    @app.route("/api/outreach/companies", method="POST")
+    def api_upsert_outreach_company():
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import upsert_outreach_company
+        data = bottle.request.json or {}
+        try:
+            company = upsert_outreach_company(target_db, data)
+        except ValueError as exc:
+            bottle.response.status = 400
+            bottle.response.content_type = "application/json"
+            return json.dumps({"success": False, "error": str(exc)})
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": True, "company": company})
+
+    @app.route("/api/outreach/companies/<company_id:int>", method=["PUT", "POST", "OPTIONS"])
+    def api_update_outreach_company(company_id: int):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import update_outreach_company
+        data = bottle.request.json or {}
+        try:
+            company = update_outreach_company(target_db, company_id, data)
+        except ValueError as exc:
+            bottle.response.status = 400
+            bottle.response.content_type = "application/json"
+            return json.dumps({"success": False, "error": str(exc)})
+        if not company:
+            bottle.response.status = 404
+            bottle.response.content_type = "application/json"
+            return json.dumps({"success": False, "error": "Company not found"})
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": True, "company": company})
+
+    @app.route("/api/outreach/companies/<company_id:int>", method="DELETE")
+    @app.route("/api/outreach/companies/<company_id:int>/delete", method=["POST", "OPTIONS"])
+    def api_delete_outreach_company(company_id: int):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import delete_outreach_company
+        ok = delete_outreach_company(target_db, company_id)
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": ok, "id": company_id})
+
+    @app.route("/api/outreach/companies/<company_id:int>/draft", method=["GET", "OPTIONS"])
+    def api_draft_outreach_email(company_id: int):
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import get_outreach_company, generate_cold_email_draft
+        company = get_outreach_company(target_db, company_id)
+        if not company:
+            bottle.response.status = 404
+            bottle.response.content_type = "application/json"
+            return json.dumps({"error": "Company not found"})
+        draft = generate_cold_email_draft(company)
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": True, "draft": draft})
+
+    @app.route("/api/outreach/companies/sync-from-jobs", method=["POST", "OPTIONS"])
+    def api_sync_outreach_from_jobs():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        target_db = resolve_target_db()
+        from src.bulacan_outreach import sync_companies_from_jobs
+        data = bottle.request.json or {}
+        include_qc = bool(data.get("include_full_qc", True))
+        res = sync_companies_from_jobs(target_db, include_full_qc=include_qc)
+        bottle.response.content_type = "application/json"
+        return json.dumps({"success": True, **res})
+
+    @app.route("/api/outreach/bulacan-scrape/status", method=["GET", "OPTIONS"])
+    def api_bulacan_scrape_status():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_auth()
+        if auth_err:
+            return auth_err
+        from src.bulacan_runner import get_bulacan_scrape_status
+        bottle.response.content_type = "application/json"
+        return json.dumps(get_bulacan_scrape_status())
+
+    @app.route("/api/outreach/bulacan-scrape/start", method=["POST", "OPTIONS"])
+    def api_bulacan_scrape_start():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_admin()
+        if auth_err:
+            return auth_err
+        from src.bulacan_runner import start_bulacan_scrape
+        data = bottle.request.json or {}
+        mode = str(data.get("mode") or "all").strip().lower()
+        include_osm = bool(data.get("include_osm", True))
+        include_qc = bool(data.get("include_qc", True))
+        try:
+            days = max(1, min(30, int(data.get("days", 14))))
+        except (TypeError, ValueError):
+            days = 14
+        res = start_bulacan_scrape(db_path, mode=mode, include_osm=include_osm, include_qc=include_qc, days=days)
+        bottle.response.content_type = "application/json"
+        return json.dumps(res)
+
+    @app.route("/api/outreach/bulacan-scrape/stop", method=["POST", "OPTIONS"])
+    def api_bulacan_scrape_stop():
+        if bottle.request.method == "OPTIONS":
+            return ""
+        auth_err = require_admin()
+        if auth_err:
+            return auth_err
+        from src.bulacan_runner import stop_bulacan_scrape
+        bottle.response.content_type = "application/json"
+        return json.dumps(stop_bulacan_scrape())
+
     @app.route("/api/stats", method="GET")
     def api_get_stats():
         auth_err = require_auth()
         if auth_err:
             return auth_err
         target_db = resolve_target_db()
-        stats = get_stats(target_db)
+        stats = get_stats(target_db, exclude_platforms=["Upwork", "Freelancer"])
         bottle.response.content_type = "application/json"
         return json.dumps(stats)
 

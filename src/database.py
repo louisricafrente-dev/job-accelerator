@@ -710,6 +710,9 @@ def get_jobs(
     pipeline_stage: Optional[str] = None,
     tag_filter: Optional[str] = None,
     application_handling: Optional[str] = None,
+    exclude_platforms: Optional[List[str]] = None,
+    bulacan_mode: bool = False,
+    bulacan_include_qc: bool = False,
 ) -> List[Dict[str, Any]]:
     conn = get_db_connection(db_path)
     conn.row_factory = sqlite3.Row
@@ -726,11 +729,11 @@ def get_jobs(
             else:
                 clauses.append("status = ?")
                 params.append(status)
+        role_sql = None
+        role_params: List[Any] = []
         if role_category and role_category != "All":
             from src.role_filters import role_predicate
-            role_sql, role_params = role_predicate(role_category.strip())
-            clauses.append(role_sql)
-            params.extend(role_params)
+            role_sql, role_params = role_predicate(role_category.strip(), title_col="_norm_title")
 
         is_explicit_unspecified = experience_level and any(u in experience_level for u in ("Unspecified", "Other", "Others", "Unspecified / Other"))
         va_roles = ("VIRTUAL ASSISTANT", "VA", "VA & ADMIN", "VA (WITH TRAINING)", "ADMINISTRATIVE SUPPORT", "EXECUTIVE ASSISTANCE", "CUSTOMER SUPPORT", "TECHNICAL SUPPORT", "DATA ENTRY")
@@ -786,10 +789,19 @@ def get_jobs(
             p_clean = platform.strip()
             clauses.append("(platform = ? OR sources LIKE ?)")
             params.extend([p_clean, f'%"{p_clean}"%'])
+        elif exclude_platforms:
+            placeholders = ",".join(["?"] * len(exclude_platforms))
+            clauses.append(f"platform NOT IN ({placeholders})")
+            params.extend(exclude_platforms)
         if has_salary:
             clauses.append("(salary IS NOT NULL AND salary != '')")
         if remote_only:
             clauses.append("(location LIKE '%remote%' OR location LIKE '%wfh%' OR location LIKE '%worldwide%')")
+        if bulacan_mode:
+            from src.bulacan_outreach import bulacan_location_sql
+            b_sql, b_params = bulacan_location_sql(include_full_qc=bulacan_include_qc)
+            clauses.append(b_sql)
+            params.extend(b_params)
         if search:
             words = [w.strip() for w in search.strip().split() if w.strip()]
             for word in words:
@@ -868,19 +880,40 @@ def get_jobs(
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         is_applied_query = status == "applied" or (status and "applied" in status)
         order_by = "applied_at DESC, updated_at DESC, id DESC" if is_applied_query else "date_posted DESC, updated_at DESC, id DESC"
-        query = f"SELECT * FROM jobs {where_sql} ORDER BY {order_by} LIMIT ? OFFSET ?"
-        cursor = conn.execute(query, params + [limit, offset])
-        raw_rows = cursor.fetchall()
         matching_total = None
-        if with_total and raw_rows:
-            if offset == 0 and len(raw_rows) < limit:
-                matching_total = len(raw_rows)
+        if role_sql:
+            from src.role_filters import TITLE as NORM_TITLE_EXPR
+            if with_total:
+                query = (
+                    f"WITH _base AS MATERIALIZED ("
+                    f"SELECT *, {NORM_TITLE_EXPR} AS _norm_title FROM jobs {where_sql}"
+                    f"), _matched AS MATERIALIZED ("
+                    f"SELECT * FROM _base WHERE {role_sql}"
+                    f") SELECT *, (SELECT COUNT(*) FROM _matched) AS matching_total "
+                    f"FROM _matched ORDER BY {order_by} LIMIT ? OFFSET ?"
+                )
             else:
-                count_row = conn.execute(f"SELECT COUNT(*) FROM jobs {where_sql}", params).fetchone()
-                matching_total = int(count_row[0]) if count_row else len(raw_rows)
+                query = (
+                    f"WITH _base AS MATERIALIZED ("
+                    f"SELECT *, {NORM_TITLE_EXPR} AS _norm_title FROM jobs {where_sql}"
+                    f") SELECT * FROM _base WHERE {role_sql} ORDER BY {order_by} LIMIT ? OFFSET ?"
+                )
+            cursor = conn.execute(query, params + role_params + [limit, offset])
+            raw_rows = cursor.fetchall()
+        else:
+            query = f"SELECT * FROM jobs {where_sql} ORDER BY {order_by} LIMIT ? OFFSET ?"
+            cursor = conn.execute(query, params + [limit, offset])
+            raw_rows = cursor.fetchall()
+            if with_total and raw_rows:
+                if offset == 0 and len(raw_rows) < limit:
+                    matching_total = len(raw_rows)
+                else:
+                    count_row = conn.execute(f"SELECT COUNT(*) FROM jobs {where_sql}", params).fetchone()
+                    matching_total = int(count_row[0]) if count_row else len(raw_rows)
         rows = []
         for row in raw_rows:
             d = dict(row)
+            d.pop("_norm_title", None)
             if with_total and matching_total is not None:
                 d["matching_total"] = matching_total
             raw_sources = d.get("sources")
@@ -1018,14 +1051,20 @@ def export_jobs_csv(db_path: str, status: Optional[str] = "applied") -> str:
     finally:
         conn.close()
 
-def get_stats(db_path: str) -> Dict[str, Any]:
+def get_stats(db_path: str, exclude_platforms: Optional[List[str]] = None) -> Dict[str, Any]:
     conn = get_db_connection(db_path)
     conn.row_factory = sqlite3.Row
     try:
         cursor = conn.cursor()
-        cursor.execute("""SELECT status, experience_level, pipeline_stage, COUNT(*) AS cnt,
+        where_sql = ""
+        params: List[Any] = []
+        if exclude_platforms:
+            placeholders = ",".join(["?"] * len(exclude_platforms))
+            where_sql = f"WHERE (status = 'applied' OR platform NOT IN ({placeholders}))"
+            params.extend(exclude_platforms)
+        cursor.execute(f"""SELECT status, experience_level, pipeline_stage, COUNT(*) AS cnt,
             SUM(CASE WHEN role_category = 'Virtual Assistant' OR lower(title) LIKE '%virtual assistant%' THEN 1 ELSE 0 END) AS va
-            FROM jobs GROUP BY status, experience_level, pipeline_stage""")
+            FROM jobs {where_sql} GROUP BY status, experience_level, pipeline_stage""", params)
         status_counts, level_counts, stage_counts = {}, {}, {}
         total = va_count = 0
         for row in cursor.fetchall():

@@ -386,6 +386,51 @@ async function main() {
   assert.equal(vm.runInContext(`serverQueryCache.size`, context), 1, 'latest entry must remain even if it exceeds row budget alone');
   assert.equal(vm.runInContext(`serverQueryCache.has('big')`, context), true);
 
+  // 4. Stale cached filter revalidation failure must surface visible notice (not fail silently)
+  const originalStaleFetch = context.resilientFetchWithRetry;
+  vm.runInContext('serverQueryCache.clear(); serverQueryCacheComplete.clear(); serverQueryCacheMeta.clear();', context);
+  context.currentStatus = 'new';
+  context.currentRole = 'Software Development';
+  context.currentLevel = 'All';
+  context.currentDateFilter = '7days';
+  context.currentPlatform = 'All';
+  context.searchQuery = '';
+  const staleParams = new URLSearchParams({
+    status: 'new', role: 'Software Development', experience_level: 'All', search: '', date_filter: '7days'
+  });
+  const staleKey = `${context.currentSessionToken}::${staleParams.toString()}`;
+  context.cacheServerQuery(staleKey, [{ id: 101, status: 'new', title: 'Old Cached Dev', date_posted: '2026-11-20' }], true, { nextOffset: 1, hasMore: false, total: 1 }, false);
+  context.resilientFetchWithRetry = async () => { throw new Error('Request timed out'); };
+  try {
+    await context.loadJobs();
+    assert.match(String(elements.get('job-feed')?.innerHTML || ''), /stale-cache-banner[\s\S]*cached[\s\S]*Retry/i,
+      'failed background revalidation must show a visible stale-cache notice with retry');
+  } finally {
+    context.resilientFetchWithRetry = originalStaleFetch;
+  }
+
+  // 5. Incomplete superset preview with 0 filtered matches must return null (show skeleton, not fake 0 results)
+  vm.runInContext('serverQueryCache.clear(); serverQueryCacheComplete.clear(); serverQueryCacheMeta.clear();', context);
+  const allParams = new URLSearchParams({
+    status: 'new', role: 'All', experience_level: 'All', search: '', date_filter: '7days', include_va: '1'
+  });
+  const allKey = `${context.currentSessionToken}::${allParams.toString()}`;
+  context.cacheServerQuery(allKey, [{ id: 201, status: 'new', title: 'Executive Assistant', role_category: 'Virtual Assistant' }], false, { nextOffset: 1, hasMore: true, total: 500 }, false);
+  context.currentRole = 'Software Development';
+  const emptyPreview = context.findSupersetPreviewJobs(context.currentSessionToken, 'new', { isVA: false, isSavedView: false, isAppliedView: false });
+  assert.equal(emptyPreview, null, 'incomplete superset cache with 0 matches must not render a misleading 0-job preview');
+
+  // 6. invalidateStaleQueryCaches clears non-protected inbox/filter caches while preserving saved/applied
+  vm.runInContext('serverQueryCache.clear(); serverQueryCacheComplete.clear(); serverQueryCacheMeta.clear();', context);
+  context.cacheServerQuery('tok::status=new&role=Software+Development', [{ id: 1 }], true, null, false);
+  context.cacheServerQuery('tok::status=saved&role=All', [{ id: 2 }], true, null, false);
+  context.cacheServerQuery('tok::status=applied&role=All', [{ id: 3 }], true, null, false);
+  assert.equal(typeof context.invalidateStaleQueryCaches, 'function', 'invalidateStaleQueryCaches helper must exist');
+  await context.invalidateStaleQueryCaches();
+  assert.equal(vm.runInContext(`serverQueryCache.has('tok::status=new&role=Software+Development')`, context), false, 'non-protected new query cache must be cleared');
+  assert.equal(vm.runInContext(`serverQueryCache.has('tok::status=saved&role=All')`, context), true, 'saved cache must remain protected');
+  assert.equal(vm.runInContext(`serverQueryCache.has('tok::status=applied&role=All')`, context), true, 'applied cache must remain protected');
+
   console.log('Frontend regressions passed: seniority, account isolation, replay, pagination, response ordering, full-matrix sync, API errors');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

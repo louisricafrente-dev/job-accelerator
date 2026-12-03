@@ -38,9 +38,10 @@ class TestEndToEnd(unittest.TestCase):
         count = seed_sample_data(self.db_path)
         self.assertGreaterEqual(count, 12, "Should seed jobs across all 12 platforms")
 
-        # 2. Query stats
+        # 2. Query stats (Upwork and Freelancer are hidden from default stats)
         stats = self._api_get("/api/stats")
-        self.assertEqual(stats["total"], count)
+        hidden_count = sum(1 for j in get_jobs(self.db_path, limit=200) if j["platform"] in ("Upwork", "Freelancer"))
+        self.assertEqual(stats["total"], count - hidden_count)
         self.assertGreater(stats["by_level"].get("Junior / Entry", 0), 0)
 
         # 3. Query with Junior filter

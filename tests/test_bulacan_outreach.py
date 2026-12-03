@@ -1,0 +1,111 @@
+import json
+import os
+import tempfile
+import unittest
+
+from src.bulacan_outreach import (
+    classify_bulacan_tier,
+    extract_first_public_email,
+    generate_cold_email_draft,
+    init_bulacan_outreach,
+    list_outreach_companies,
+    sync_companies_from_jobs,
+    update_outreach_company,
+    upsert_outreach_company,
+)
+from src.database import get_jobs, init_db, insert_jobs
+from src.models import Job
+
+
+class TestBulacanModeAndOutreach(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        self.db_path = self.tmp.name
+        init_db(self.db_path)
+        init_bulacan_outreach(self.db_path)
+
+    def tearDown(self):
+        try:
+            os.unlink(self.db_path)
+        except OSError:
+            pass
+
+    def test_location_tier_classification(self):
+        self.assertEqual(classify_bulacan_tier("San Jose del Monte, Bulacan"), "SJDM / Bulacan")
+        self.assertEqual(classify_bulacan_tier("Marilao, Bulacan"), "SJDM / Bulacan")
+        self.assertEqual(classify_bulacan_tier("Altaraza, SJDM"), "SJDM / Bulacan")
+        self.assertEqual(classify_bulacan_tier("Fairview, Quezon City"), "1-Ride Corridor")
+        self.assertEqual(classify_bulacan_tier("UP-Ayala TechnoHub, Commonwealth"), "1-Ride Corridor")
+        self.assertEqual(classify_bulacan_tier("Valenzuela City"), "1-Ride Corridor")
+        self.assertEqual(classify_bulacan_tier("Cubao, Quezon City"), "Quezon City")
+        self.assertEqual(classify_bulacan_tier("Makati City, Metro Manila"), "")
+        self.assertEqual(classify_bulacan_tier("Cebu City"), "")
+
+    def test_bulacan_mode_filters_without_losing_data(self):
+        jobs = [
+            Job(title="Junior Developer", company="SJDM Tech", location="San Jose del Monte, Bulacan",
+                platform="Indeed", tier=1, job_url="https://example.com/1", role_category="Web/Software Dev",
+                experience_level="Junior / Entry", description="Send resume to hr@sjdmtech.ph", date_posted="2026-12-03"),
+            Job(title="IT Support", company="Fairview Hub", location="Fairview, Quezon City",
+                platform="JobStreet", tier=1, job_url="https://example.com/2", role_category="IT / Cloud / Infrastructure",
+                experience_level="Junior / Entry", description="Fairview IT role", date_posted="2026-12-03"),
+            Job(title="Software Engineer", company="Cubao Dev", location="Cubao, Quezon City",
+                platform="LinkedIn", tier=1, job_url="https://example.com/3", role_category="Web/Software Dev",
+                experience_level="Junior / Entry", description="Cubao office", date_posted="2026-12-03"),
+            Job(title="Backend Dev", company="BGC Corp", location="Taguig, BGC",
+                platform="LinkedIn", tier=1, job_url="https://example.com/4", role_category="Web/Software Dev",
+                experience_level="Junior / Entry", description="BGC office", date_posted="2026-12-03"),
+        ]
+        insert_jobs(self.db_path, jobs)
+
+        # Normal mode keeps all 4 jobs intact
+        all_jobs = get_jobs(self.db_path, status="new")
+        self.assertEqual(len(all_jobs), 4)
+
+        # Bulacan Mode (1-Ride default) returns SJDM + Fairview only
+        bulacan_1ride = get_jobs(self.db_path, status="new", bulacan_mode=True, bulacan_include_qc=False)
+        self.assertEqual({j["company"] for j in bulacan_1ride}, {"SJDM Tech", "Fairview Hub"})
+
+        # Bulacan Mode (+ Full QC) returns SJDM + Fairview + Cubao
+        bulacan_qc = get_jobs(self.db_path, status="new", bulacan_mode=True, bulacan_include_qc=True)
+        self.assertEqual({j["company"] for j in bulacan_qc}, {"SJDM Tech", "Fairview Hub", "Cubao Dev"})
+
+        # Syncing companies from jobs extracts email and dedupes cleanly
+        res = sync_companies_from_jobs(self.db_path, include_full_qc=True)
+        self.assertEqual(res["synced"], 3)
+        listed = list_outreach_companies(self.db_path)
+        self.assertEqual(listed["total"], 3)
+        sjdm_co = next(c for c in listed["companies"] if c["name"] == "SJDM Tech")
+        self.assertEqual(sjdm_co["contact_email"], "hr@sjdmtech.ph")
+        self.assertEqual(sjdm_co["commute_tier"], "SJDM / Bulacan")
+
+    def test_outreach_upsert_merge_and_cold_email_draft(self):
+        c1 = upsert_outreach_company(self.db_path, {
+            "name": "QualiMed SJDM",
+            "category": "Hospital / Healthcare",
+            "location": "Altaraza, San Jose del Monte, Bulacan",
+            "website": "https://www.qualimed.com.ph",
+        })
+        update_outreach_company(self.db_path, c1["id"], {"outreach_status": "emailed"})
+        # Re-upserting with email enriches without wiping emailed status
+        c2 = upsert_outreach_company(self.db_path, {
+            "name": "QualiMed SJDM",
+            "contact_email": "careers@qualimed.com.ph",
+        })
+        self.assertEqual(c2["id"], c1["id"])
+        self.assertEqual(c2["contact_email"], "careers@qualimed.com.ph")
+        self.assertEqual(c2["outreach_status"], "emailed")
+
+        draft = generate_cold_email_draft(c2)
+        self.assertEqual(draft["to"], "careers@qualimed.com.ph")
+        self.assertIn("Louis Michael Ricafrente", draft["body"])
+        self.assertIn("HeroApps", draft["body"])
+
+    def test_email_extractor_prefers_hr_and_ignores_junk(self):
+        text = "Contact info@company.ph or careers@company.ph, ignore sentry@sentry.io and logo@2x.png"
+        self.assertEqual(extract_first_public_email(text), "careers@company.ph")
+
+
+if __name__ == "__main__":
+    unittest.main()
