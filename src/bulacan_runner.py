@@ -4,10 +4,11 @@ Kept completely separate from the main Aggregator sync lease and progress bar so
 Bulacan Mode scraping never collides with or overwrites global scrape state.
 """
 import concurrent.futures
+import sys
 import threading
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.bulacan_outreach import (
     classify_bulacan_tier,
@@ -15,7 +16,7 @@ from src.bulacan_outreach import (
     sync_companies_from_jobs,
     upsert_outreach_company,
 )
-from src.database import init_db, insert_jobs
+from src.database import get_user_setting, init_db, insert_jobs, set_user_setting
 
 _LOCK = threading.Lock()
 _STOP_EVENT = threading.Event()
@@ -71,11 +72,18 @@ def stop_bulacan_scrape() -> Dict[str, Any]:
         return dict(_STATE)
 
 
-def _run_worker(db_path: str, mode: str, include_osm: bool, include_qc: bool, days: int) -> None:
+def _run_worker(
+    db_path: str,
+    mode: str,
+    include_osm: bool,
+    include_qc: bool,
+    days: int,
+    gmaps_queries: Optional[List[Tuple[str, str]]] = None,
+) -> None:
     from scripts.harvest_bulacan_companies import (
-        GMAPS_QUERIES,
         SEED_COMPANIES,
         enrich_company_from_website,
+        get_daily_matrix_queries,
         harvest_google_maps_bulacan,
         harvest_osm_overpass,
     )
@@ -89,6 +97,7 @@ def _run_worker(db_path: str, mode: str, include_osm: bool, include_qc: bool, da
     )
     from src.connectors.talent_ph import TalentPHConnector
 
+    active_gmaps_queries = gmaps_queries if gmaps_queries is not None else get_daily_matrix_queries()
     do_companies = mode in ("all", "companies")
     do_jobs = mode in ("all", "jobs")
 
@@ -99,7 +108,7 @@ def _run_worker(db_path: str, mode: str, include_osm: bool, include_qc: bool, da
 
     total_units = 0
     if do_companies:
-        total_units += len(GMAPS_QUERIES) + (1 if include_osm else 0) + len(SEED_COMPANIES) + 1
+        total_units += len(active_gmaps_queries) + (1 if include_osm else 0) + len(SEED_COMPANIES) + 1
     if do_jobs:
         total_units += len(job_locations) * len(job_queries) + 6 + 5 + 1  # Talent + LinkedIn/Indeed + 5 PH catalogs + sync
 
@@ -145,11 +154,12 @@ def _run_worker(db_path: str, mode: str, include_osm: bool, include_qc: bool, da
                 )
 
             gmaps_rows = harvest_google_maps_bulacan(
+                queries=active_gmaps_queries,
                 max_per_query=8,
                 on_progress=_on_gmaps,
                 stop_event=_STOP_EVENT,
             )
-            done_units += len(GMAPS_QUERIES)
+            done_units += len(active_gmaps_queries)
             records.extend(gmaps_rows)
             _update_state(
                 completed_units=done_units,
@@ -327,6 +337,7 @@ def start_bulacan_scrape(
     include_osm: bool = True,
     include_qc: bool = True,
     days: int = 14,
+    gmaps_queries: Optional[List[Tuple[str, str]]] = None,
 ) -> Dict[str, Any]:
     global _THREAD
     if mode not in ("all", "jobs", "companies"):
@@ -343,9 +354,25 @@ def start_bulacan_scrape(
 
     _THREAD = threading.Thread(
         target=_run_worker,
-        args=(db_path, mode, include_osm, include_qc, days),
+        args=(db_path, mode, include_osm, include_qc, days, gmaps_queries),
         daemon=True,
         name="bulacan-scrape-runner",
     )
     _THREAD.start()
     return {"started": True, "already_running": False, "status": get_bulacan_scrape_status()}
+
+
+def maybe_run_daily_bulacan_matrix(db_path: str, force: bool = False) -> Dict[str, Any]:
+    """Run today's rotating Bulacan Role/Industry Matrix + local job scrape once per Manila day."""
+    if not force and ("unittest" in sys.modules or get_user_setting(db_path, "auto_sync_enabled", "1").strip().lower() in ("0", "false")):
+        return {"skipped": True, "reason": "disabled_or_test"}
+    from src.daily_schedule import day
+    today = day()
+    if not force and get_user_setting(db_path, "bulacan_daily_matrix_day", "") == today:
+        return {"skipped": True, "reason": "already_ran_today", "day": today}
+    if get_bulacan_scrape_status().get("running"):
+        return {"skipped": True, "reason": "already_running"}
+
+    set_user_setting(db_path, "bulacan_daily_matrix_day", today)
+    _run_worker(db_path, mode="all", include_osm=False, include_qc=True, days=14)
+    return {"skipped": False, "day": today, "status": get_bulacan_scrape_status()}

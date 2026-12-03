@@ -44,6 +44,52 @@ GMAPS_QUERIES: List[Tuple[str, str]] = [
     ("software company Valenzuela Caloocan", "Software / Agency"),
 ]
 
+# 4-Day Rotating Bulacan Role & Industry Matrix (aligned with target roles & nearby towns)
+GMAPS_MATRIX_BATCHES: List[List[Tuple[str, str]]] = [
+    # Day 0: Core Software / Web / Mobile & Agencies (SJDM, Bulacan, Fairview, Valenzuela)
+    GMAPS_QUERIES,
+    # Day 1: Neighboring Bulacan Towns & IT Support / Systems
+    [
+        ("software company Malolos Bulacan", "Software / Agency"),
+        ("IT services Santa Maria Bocaue Bulacan", "Software / Agency"),
+        ("web design Plaridel Baliwag Bulacan", "Software / Agency"),
+        ("computer repair IT support San Jose del Monte Bulacan", "Software / Agency"),
+        ("IT company Guiguinto Balagtas Bulacan", "Software / Agency"),
+        ("mobile app development Bulacan", "Software / Agency"),
+    ],
+    # Day 2: BPO, Tech Support & Shared Services (1-Ride Corridor)
+    [
+        ("BPO company Fairview Commonwealth", "BPO / Tech Support"),
+        ("call center technical support Novaliches Caloocan", "BPO / Tech Support"),
+        ("BPO UP Ayala TechnoHub Quezon City", "BPO / Tech Support"),
+        ("IT helpdesk support Bulacan", "BPO / Tech Support"),
+        ("outsourcing company Valenzuela Bulacan", "BPO / Tech Support"),
+        ("tech support agency North EDSA Vertis North", "BPO / Tech Support"),
+    ],
+    # Day 3: Hospitals, Schools, Logistics & Industrial Internal IT / MIS
+    [
+        ("private hospital San Jose del Monte Bulacan", "Hospital / Healthcare"),
+        ("college school San Jose del Monte Bulacan", "School / Academy"),
+        ("logistics warehouse Marilao Meycauayan Bulacan", "Industrial / Logistics"),
+        ("manufacturing company Meycauayan Santa Maria Bulacan", "Industrial / Logistics"),
+        ("accounting firm Fairview Commonwealth Quezon City", "Corporate / Retail"),
+        ("hospital Fairview Novaliches Quezon City", "Hospital / Healthcare"),
+    ],
+]
+
+
+def get_daily_matrix_queries(day_str: str = "") -> List[Tuple[str, str]]:
+    """Return today's rotating Bulacan Google Maps matrix batch (based on Manila date)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    if not day_str:
+        day_str = datetime.now(ZoneInfo("Asia/Manila")).date().isoformat()
+    try:
+        ordinal = datetime.fromisoformat(day_str).toordinal()
+    except ValueError:
+        ordinal = 0
+    return list(GMAPS_MATRIX_BATCHES[ordinal % len(GMAPS_MATRIX_BATCHES)])
+
 BROWSER_CANDIDATES = (
     r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",

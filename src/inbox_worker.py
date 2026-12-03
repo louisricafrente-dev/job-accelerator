@@ -179,6 +179,12 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                         claimed = inbox.claim(db_path, "local", worker_id, key=key)
                         if claimed:
                             run_claimed(db_path, claimed, aggregator, key)
+                else:
+                    try:
+                        from src.bulacan_runner import maybe_run_daily_bulacan_matrix
+                        maybe_run_daily_bulacan_matrix(db_path)
+                    except Exception:
+                        logging.warning("Daily Bulacan matrix harvest failed; continuing worker loop")
             except Exception:
                 logging.warning("Local worker operation failed; retrying in 60 seconds")
             stop.wait(inbox.POLL_SECONDS)

@@ -109,6 +109,17 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
         text = "Contact info@company.ph or careers@company.ph, ignore sentry@sentry.io and logo@2x.png"
         self.assertEqual(extract_first_public_email(text), "careers@company.ph")
 
+    def test_daily_bulacan_matrix_rotates_across_days(self):
+        from scripts.harvest_bulacan_companies import get_daily_matrix_queries
+        b0 = get_daily_matrix_queries("2026-12-01")
+        b1 = get_daily_matrix_queries("2026-12-02")
+        b2 = get_daily_matrix_queries("2026-12-03")
+        b3 = get_daily_matrix_queries("2026-12-04")
+        self.assertTrue(len(b0) >= 6 and len(b1) >= 6 and len(b2) >= 6 and len(b3) >= 6)
+        self.assertNotEqual(b0, b1)
+        self.assertNotEqual(b1, b2)
+        self.assertNotEqual(b2, b3)
+
 
 if __name__ == "__main__":
     unittest.main()
