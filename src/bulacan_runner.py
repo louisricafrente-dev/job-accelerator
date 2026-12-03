@@ -184,13 +184,15 @@ def _run_worker(db_path: str, mode: str, include_osm: bool, include_qc: bool, da
                 item = dict(rec)
                 item.setdefault("source", "seed")
                 got_email = False
-                if item.get("website") and not item.get("contact_email"):
-                    email, careers = enrich_company_from_website(item["website"])
-                    if email:
+                if item.get("website") and (not item.get("contact_email") or not item.get("facebook_url")):
+                    email, careers, fb = enrich_company_from_website(item["website"])
+                    if email and not item.get("contact_email"):
                         item["contact_email"] = email
                         got_email = True
                     if careers and not item.get("careers_url"):
                         item["careers_url"] = careers
+                    if fb and not item.get("facebook_url"):
+                        item["facebook_url"] = fb
                 return item, got_email
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:

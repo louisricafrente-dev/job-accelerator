@@ -98,7 +98,8 @@
           <div class="job-actions">
             <button type="button" class="btn-card btn-card-primary" onclick="openOutreachDraftModal(${c.id})">Cold Email</button>
             ${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer" class="btn-card">Site ↗</a>` : ''}
-            ${c.careers_url && c.careers_url !== c.website ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">Careers ↗</a>` : ''}
+            ${c.facebook_url ? `<a href="${esc(c.facebook_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">FB ↗</a>` : ''}
+            ${c.careers_url && c.careers_url !== c.website ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">${c.source === 'jobs_db' ? 'Job Post' : 'Careers'} ↗</a>` : ''}
             <select class="filter-select" style="min-width:116px;height:32px;padding:2px 8px;font-size:12px;" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)">
               ${['new', 'drafted', 'emailed', 'follow_up', 'replied', 'not_interested'].map(s =>
                 `<option value="${s}" ${c.outreach_status === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`

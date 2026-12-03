@@ -385,13 +385,14 @@ def _fetch_html(url: str, timeout: int = 8) -> str:
         return ""
 
 
-def enrich_company_from_website(website: str) -> Tuple[str, str]:
-    """Crawl homepage + /contact + /careers to find real published HR/contact email & careers URL."""
+def enrich_company_from_website(website: str) -> Tuple[str, str, str]:
+    """Crawl homepage + /contact + /careers to find real published HR/contact email, careers URL & Facebook page."""
     if not website or not website.startswith(("http://", "https://")):
-        return "", ""
+        return "", "", ""
     base = website.rstrip("/")
     found_email = ""
     found_careers = ""
+    found_fb = ""
 
     pages = [base, f"{base}/contact", f"{base}/contact-us", f"{base}/careers"]
     for page_url in pages:
@@ -413,9 +414,16 @@ def enrich_company_from_website(website: str) -> Tuple[str, str]:
                     found_careers = urllib.parse.urljoin(base + "/", href)
                 elif href.startswith("http"):
                     found_careers = href
-        if found_email and found_careers:
+        if not found_fb:
+            for fb_m in re.findall(r'href=["\'](https?://(?:www\.|m\.)?facebook\.com/[^"\'\s?#]+)["\']', html, re.I):
+                fb_low = fb_m.lower()
+                if any(bad in fb_low for bad in ("/sharer", "/share", "/tr?", "/plugins/", "/dialog/", "facebook.com/facebook")):
+                    continue
+                found_fb = fb_m.rstrip("/")
+                break
+        if found_email and found_careers and found_fb:
             break
-    return found_email, found_careers
+    return found_email, found_careers, found_fb
 
 
 def harvest_osm_overpass(timeout: int = 20) -> List[Dict[str, str]]:
@@ -501,13 +509,15 @@ def run_harvest(db_path: str = "data/jobs.db", crawl_emails: bool = True, includ
         item = dict(rec)
         item.setdefault("source", "seed")
         got_email = False
-        if crawl_emails and item.get("website") and not item.get("contact_email"):
-            email, careers = enrich_company_from_website(item["website"])
-            if email:
+        if crawl_emails and item.get("website") and (not item.get("contact_email") or not item.get("facebook_url")):
+            email, careers, fb = enrich_company_from_website(item["website"])
+            if email and not item.get("contact_email"):
                 item["contact_email"] = email
                 got_email = True
             if careers and not item.get("careers_url"):
                 item["careers_url"] = careers
+            if fb and not item.get("facebook_url"):
+                item["facebook_url"] = fb
         return item, got_email
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
