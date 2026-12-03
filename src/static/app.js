@@ -926,13 +926,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 
-const viewFilterKeys = new Set(['date_filter', 'role', 'experience_levels', 'platform', 'remote_only', 'bulacan_mode', 'bulacan_include_qc', 'hide_senior', 'has_salary_only', 'filter_skills_only']);
+const viewFilterKeys = new Set(['date_filter', 'role', 'experience_levels', 'platform', 'remote_only', 'hide_senior', 'has_salary_only', 'filter_skills_only']);
 function filterViewKey() { return currentViewMode === 'va' ? 'va' : currentStatus; }
 function rememberViewFilters() {
   const appFilterVal = document.getElementById('application-filter')?.value || 'all';
     const tagFilterVal = document.getElementById('tag-filter')?.value || 'all';
   viewFilters[filterViewKey()] = { date: currentDateFilter, role: currentRole, level: currentLevel,
-    platform: currentPlatform, remote: remoteOnly, bulacan: bulacanMode, bulacanQC: bulacanIncludeQC, senior: hideSenior, salary: hasSalaryOnly,
+    platform: currentPlatform, remote: remoteOnly, senior: hideSenior, salary: hasSalaryOnly,
     skills: filterBySkillsOnly, search: searchQuery, application: appFilterVal, tag: document.getElementById('tag-filter')?.value || 'all' };
   persistSetting('view_filters', JSON.stringify(viewFilters));
 }
@@ -941,7 +941,7 @@ function restoreViewFilters() {
   currentDateFilter = f.date || (['saved', 'applied'].includes(currentStatus) ? 'all' : '7days');
   currentRole = f.role || 'All'; currentLevel = f.level || 'All';
   selectedLevels = new Set(currentLevel.split(',')); currentPlatform = f.platform || 'All';
-  remoteOnly = Boolean(f.remote); bulacanMode = Boolean(f.bulacan); bulacanIncludeQC = Boolean(f.bulacanQC); hideSenior = Boolean(f.senior);
+  remoteOnly = Boolean(f.remote); hideSenior = Boolean(f.senior);
   hasSalaryOnly = Boolean(f.salary); filterBySkillsOnly = Boolean(f.skills);
   searchQuery = f.search || '';
   const input = document.getElementById('search-input');
@@ -1179,6 +1179,12 @@ function syncFilterControlsUI() {
     bCoBtn.setAttribute('aria-pressed', String(bulacanSubView === 'companies'));
   }
   if (bAddBtn) bAddBtn.hidden = !(bulacanMode && bulacanSubView === 'companies');
+  const bHarvestBtn = document.getElementById('btn-bulacan-harvest');
+  if (bHarvestBtn) bHarvestBtn.hidden = !bulacanMode;
+  const companiesView = Boolean(bulacanMode && bulacanSubView === 'companies');
+  document.body.classList.toggle('is-bulacan-companies', companiesView);
+  const filterStrip = document.getElementById('filter-strip');
+  if (filterStrip) filterStrip.hidden = companiesView;
 
   const seniorCb = document.getElementById('hide-senior-checkbox');
   if (seniorCb) seniorCb.checked = hideSenior;
@@ -3686,9 +3692,6 @@ async function triggerSync(action = 'restart') {
     showToast('🔒 Only Admin can harvest and add new opportunities to the system. As a guest, you can explore, filter, and save opportunities!');
     return;
   }
-  if (bulacanMode && typeof triggerBulacanHeaderScrape === 'function') {
-    return triggerBulacanHeaderScrape(action);
-  }
 
   // Handle Pause
   if (action === 'pause') {
@@ -4188,11 +4191,7 @@ function toggleBulacanModeButton() {
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
   loadStats();
   loadJobs();
-  if (bulacanMode && typeof pollBulacanHeaderScrape === 'function') {
-    pollBulacanHeaderScrape();
-  } else if (typeof fetchSyncTelemetry === 'function') {
-    fetchSyncTelemetry();
-  }
+  if (bulacanMode && typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
 }
 
 function toggleBulacanIncludeQCButton() {
@@ -4205,35 +4204,9 @@ function toggleBulacanIncludeQCButton() {
   loadJobs();
 }
 
-function toggleBulacanMode(checkbox) {
-  bulacanMode = Boolean(checkbox && checkbox.checked);
-  if (!bulacanMode) {
-    bulacanIncludeQC = false;
-    bulacanSubView = 'jobs';
-    persistSetting('bulacan_include_qc', '0');
-  }
-  window.bulacanIncludeQC = bulacanIncludeQC;
-  persistSetting('bulacan_mode', bulacanMode ? '1' : '0');
-  syncFilterControlsUI();
-  if (typeof syncPresetSelect === 'function') syncPresetSelect();
-  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
-  loadStats();
-  loadJobs();
-}
-
 function setBulacanSubView(view) {
   bulacanSubView = view === 'companies' ? 'companies' : 'jobs';
   syncFilterControlsUI();
-  loadJobs();
-}
-
-function toggleBulacanIncludeQC(checkbox) {
-  bulacanIncludeQC = Boolean(checkbox && checkbox.checked);
-  window.bulacanIncludeQC = bulacanIncludeQC;
-  persistSetting('bulacan_include_qc', bulacanIncludeQC ? '1' : '0');
-  syncFilterControlsUI();
-  if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
-  loadStats();
   loadJobs();
 }
 

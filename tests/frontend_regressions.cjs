@@ -15,7 +15,7 @@ const context = vm.createContext({
   window: { fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, json: async () => ({ success: true }) }; } },
   document: { querySelector: () => null, getElementById: id => { if (!elements.has(id)) elements.set(id, { style: {}, innerHTML: '', dataset: {}, classList: {add() {}, remove() {}, toggle() {}} }); return elements.get(id); } },
   currentViewMode: 'tech', currentStatus: 'new', currentRole: 'All', currentLevel: 'All', searchQuery: '', currentDateFilter: 'all',
-  hasSalaryOnly: false, remoteOnly: false, hideSenior: false, vaTrainingEnabled: false, currentPlatform: 'All',
+  hasSalaryOnly: false, remoteOnly: false, bulacanMode: false, bulacanIncludeQC: false, bulacanSubView: 'jobs', hideSenior: false, vaTrainingEnabled: false, currentPlatform: 'All',
   selectedLevels: new Set(), filterBySkillsOnly: false, userStack: 'Junior / Entry',
   jobsList: [], selectedIndex: 0, renderJobs() {}, updateSummaryText() {},
 });

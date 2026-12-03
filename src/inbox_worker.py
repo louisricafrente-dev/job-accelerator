@@ -181,7 +181,8 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                             run_claimed(db_path, claimed, aggregator, key)
                 else:
                     try:
-                        from src.bulacan_runner import maybe_run_daily_bulacan_matrix
+                        from src.bulacan_runner import consume_bulacan_scrape_request, maybe_run_daily_bulacan_matrix
+                        consume_bulacan_scrape_request(db_path)
                         maybe_run_daily_bulacan_matrix(db_path)
                     except Exception:
                         logging.warning("Daily Bulacan matrix harvest failed; continuing worker loop")

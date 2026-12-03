@@ -4,6 +4,7 @@ Kept completely separate from the main Aggregator sync lease and progress bar so
 Bulacan Mode scraping never collides with or overwrites global scrape state.
 """
 import concurrent.futures
+import json
 import sys
 import threading
 import time
@@ -48,6 +49,29 @@ def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+STATUS_KEY = "bulacan_scrape_status"
+REQUEST_KEY = "bulacan_scrape_request"
+_DB_PATH: Optional[str] = None
+_LAST_PERSIST = 0.0
+
+
+def _persist_status(force: bool = False) -> None:
+    """Mirror runner state to user_settings so Vercel/UI can see the Local Worker's run."""
+    global _LAST_PERSIST
+    if not _DB_PATH:
+        return
+    now = time.time()
+    if not force and now - _LAST_PERSIST < 3:
+        return
+    _LAST_PERSIST = now
+    try:
+        with _LOCK:
+            payload = json.dumps(_STATE)
+        set_user_setting(_DB_PATH, STATUS_KEY, payload)
+    except Exception:
+        pass
+
+
 def _update_state(**kwargs: Any) -> None:
     with _LOCK:
         _STATE.update(kwargs)
@@ -56,11 +80,72 @@ def _update_state(**kwargs: Any) -> None:
         if total > 0 and "pct" not in kwargs:
             _STATE["pct"] = min(100, int(round((done / total) * 100)))
         _STATE["updated_at"] = _now_iso()
+        terminal = not _STATE.get("running")
+    _persist_status(force=terminal)
 
 
-def get_bulacan_scrape_status() -> Dict[str, Any]:
+def get_bulacan_scrape_status(db_path: Optional[str] = None) -> Dict[str, Any]:
     with _LOCK:
-        return dict(_STATE)
+        local = dict(_STATE)
+    if local.get("running") or not db_path:
+        return local
+    try:
+        raw = get_user_setting(db_path, STATUS_KEY, "")
+        stored = json.loads(raw) if raw else None
+    except Exception:
+        stored = None
+    return stored if isinstance(stored, dict) else local
+
+
+def queue_bulacan_scrape(
+    db_path: str,
+    action: str = "start",
+    mode: str = "all",
+    include_osm: bool = False,
+    include_qc: bool = True,
+    days: int = 14,
+) -> Dict[str, Any]:
+    """Hand a start/stop request to the Local Worker via Turso (used where threads/browsers are unavailable, e.g. Vercel)."""
+    action = "stop" if action == "stop" else "start"
+    request = {
+        "action": action,
+        "mode": mode,
+        "include_osm": include_osm,
+        "include_qc": include_qc,
+        "days": days,
+        "requested_at": _now_iso(),
+    }
+    set_user_setting(db_path, REQUEST_KEY, json.dumps(request))
+    status = get_bulacan_scrape_status(db_path)
+    if action == "stop":
+        status = {**status, "state": "stopping", "detail": "Stop requested; waiting for Local Worker."}
+    else:
+        status = {**status, "running": False, "state": "queued", "step": "Queued", "detail": "Waiting for Local Worker on your PC."}
+    set_user_setting(db_path, STATUS_KEY, json.dumps(status))
+    return {"started": False, "queued": True, "status": status}
+
+
+def consume_bulacan_scrape_request(db_path: str) -> Dict[str, Any]:
+    """Local Worker: pick up a queued start/stop request and run it without blocking the worker loop."""
+    try:
+        raw = get_user_setting(db_path, REQUEST_KEY, "")
+        request = json.loads(raw) if raw else None
+    except Exception:
+        request = None
+    if not isinstance(request, dict) or not request.get("action"):
+        return {"consumed": False}
+    set_user_setting(db_path, REQUEST_KEY, "")
+    if request["action"] == "stop":
+        stop_bulacan_scrape()
+        return {"consumed": True, "action": "stop"}
+    res = start_bulacan_scrape(
+        db_path,
+        mode=str(request.get("mode") or "all"),
+        include_osm=bool(request.get("include_osm", False)),
+        include_qc=bool(request.get("include_qc", True)),
+        days=int(request.get("days") or 14),
+    )
+    return {"consumed": True, "action": "start", **res}
 
 
 def stop_bulacan_scrape() -> Dict[str, Any]:
@@ -80,6 +165,8 @@ def _run_worker(
     days: int,
     gmaps_queries: Optional[List[Tuple[str, str]]] = None,
 ) -> None:
+    global _DB_PATH
+    _DB_PATH = db_path
     from scripts.harvest_bulacan_companies import (
         SEED_COMPANIES,
         enrich_company_from_website,
@@ -339,12 +426,13 @@ def start_bulacan_scrape(
     days: int = 14,
     gmaps_queries: Optional[List[Tuple[str, str]]] = None,
 ) -> Dict[str, Any]:
-    global _THREAD
+    global _THREAD, _DB_PATH
     if mode not in ("all", "jobs", "companies"):
         mode = "all"
     with _LOCK:
         if _STATE.get("running"):
             return {"started": False, "already_running": True, "status": dict(_STATE)}
+        _DB_PATH = db_path
         _STOP_EVENT.clear()
         _STATE["running"] = True
         _STATE["state"] = "running"
@@ -374,5 +462,5 @@ def maybe_run_daily_bulacan_matrix(db_path: str, force: bool = False) -> Dict[st
         return {"skipped": True, "reason": "already_running"}
 
     set_user_setting(db_path, "bulacan_daily_matrix_day", today)
-    _run_worker(db_path, mode="all", include_osm=False, include_qc=True, days=14)
-    return {"skipped": False, "day": today, "status": get_bulacan_scrape_status()}
+    res = start_bulacan_scrape(db_path, mode="all", include_osm=False, include_qc=True, days=14)
+    return {"skipped": not res.get("started"), "day": today, "status": res.get("status")}

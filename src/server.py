@@ -688,7 +688,7 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             return auth_err
         from src.bulacan_runner import get_bulacan_scrape_status
         bottle.response.content_type = "application/json"
-        return json.dumps(get_bulacan_scrape_status())
+        return json.dumps(get_bulacan_scrape_status(resolve_target_db()))
 
     @app.route("/api/outreach/bulacan-scrape/start", method=["POST", "OPTIONS"])
     def api_bulacan_scrape_start():
@@ -697,7 +697,7 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         auth_err = require_admin()
         if auth_err:
             return auth_err
-        from src.bulacan_runner import start_bulacan_scrape
+        from src.bulacan_runner import queue_bulacan_scrape, start_bulacan_scrape
         data = bottle.request.json or {}
         mode = str(data.get("mode") or "all").strip().lower()
         include_osm = bool(data.get("include_osm", True))
@@ -706,7 +706,10 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             days = max(1, min(30, int(data.get("days", 14))))
         except (TypeError, ValueError):
             days = 14
-        res = start_bulacan_scrape(db_path, mode=mode, include_osm=include_osm, include_qc=include_qc, days=days)
+        if os.environ.get("VERCEL") or database_execution():
+            res = queue_bulacan_scrape(db_path, "start", mode=mode, include_osm=include_osm, include_qc=include_qc, days=days)
+        else:
+            res = start_bulacan_scrape(db_path, mode=mode, include_osm=include_osm, include_qc=include_qc, days=days)
         bottle.response.content_type = "application/json"
         return json.dumps(res)
 
@@ -717,8 +720,10 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         auth_err = require_admin()
         if auth_err:
             return auth_err
-        from src.bulacan_runner import stop_bulacan_scrape
+        from src.bulacan_runner import queue_bulacan_scrape, stop_bulacan_scrape
         bottle.response.content_type = "application/json"
+        if os.environ.get("VERCEL") or database_execution():
+            return json.dumps(queue_bulacan_scrape(db_path, "stop"))
         return json.dumps(stop_bulacan_scrape())
 
     @app.route("/api/stats", method="GET")

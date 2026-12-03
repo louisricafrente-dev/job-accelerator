@@ -569,6 +569,7 @@
         <div id="bulacan-source-switch" class="summary-mode-buttons" hidden>
           <button type="button" id="btn-bulacan-view-jobs" class="btn-summary-tool active" onclick="setBulacanSubView('jobs')" aria-pressed="true" title="Show Near-Bulacan job postings">Job Posts</button>
           <button type="button" id="btn-bulacan-view-companies" class="btn-summary-tool" onclick="setBulacanSubView('companies')" aria-pressed="false" title="Show local companies for direct cold-email outreach">Companies (<span id="bulacan-co-count">0</span>)</button>
+          <button type="button" id="btn-bulacan-harvest" class="btn-summary-tool" onclick="triggerBulacanHarvest()" aria-pressed="false" hidden title="Run Near-Bulacan job scrape and local company harvest">Harvest</button>
           <button type="button" id="btn-bulacan-add-company" class="btn-summary-tool" onclick="openAddCompanyModal()" hidden title="Add a local company">+ Add</button>
         </div>
         <div class="summary-mode-buttons">
@@ -1258,9 +1259,9 @@
   </div>
   <button type="button" id="back-to-top" class="back-to-top" onclick="scrollBackToTop()" aria-label="Back to top" title="Back to top" hidden>↑</button>
 
-  <script src="/static/app.js?v=20261203-bulacan-v3"></script>
+  <script src="/static/app.js?v=20261204-bulacan-v4"></script>
   <script src="/static/gmail-hub.js?v=20261122-perf-v4"></script>
-  <script src="/static/bulacan-outreach.js?v=20261203-bulacan-v3"></script>
+  <script src="/static/bulacan-outreach.js?v=20261204-bulacan-v4"></script>
 </body>
 </html>
 

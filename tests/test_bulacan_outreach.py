@@ -109,6 +109,26 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
         text = "Contact info@company.ph or careers@company.ph, ignore sentry@sentry.io and logo@2x.png"
         self.assertEqual(extract_first_public_email(text), "careers@company.ph")
 
+    def test_queue_and_consume_bulacan_request_is_nonblocking(self):
+        from unittest import mock
+        from src import bulacan_runner
+
+        res = bulacan_runner.queue_bulacan_scrape(self.db_path, "start", include_qc=False, days=7)
+        self.assertTrue(res["queued"])
+        self.assertEqual(bulacan_runner.get_bulacan_scrape_status(self.db_path)["state"], "queued")
+
+        with mock.patch.object(bulacan_runner, "start_bulacan_scrape", return_value={"started": True}) as start:
+            out = bulacan_runner.consume_bulacan_scrape_request(self.db_path)
+        self.assertTrue(out["consumed"])
+        start.assert_called_once()
+        self.assertFalse(start.call_args.kwargs["include_qc"])
+        self.assertFalse(bulacan_runner.consume_bulacan_scrape_request(self.db_path)["consumed"])
+
+        bulacan_runner.queue_bulacan_scrape(self.db_path, "stop")
+        with mock.patch.object(bulacan_runner, "stop_bulacan_scrape") as stop:
+            bulacan_runner.consume_bulacan_scrape_request(self.db_path)
+        stop.assert_called_once()
+
     def test_daily_bulacan_matrix_rotates_across_days(self):
         from scripts.harvest_bulacan_companies import get_daily_matrix_queries
         b0 = get_daily_matrix_queries("2026-12-01")
