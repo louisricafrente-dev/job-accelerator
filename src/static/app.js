@@ -109,6 +109,8 @@ let hasSalaryOnly = false;
 let remoteOnly = false;
 let bulacanMode = false;
 let bulacanIncludeQC = false;
+let bulacanSubView = 'jobs';
+window.bulacanIncludeQC = false;
 let hideSenior = false;
 let filterBySkillsOnly = false;
 let vaTrainingEnabled = localStorage.getItem('job_accel_va_training_enabled') === 'true';
@@ -1121,7 +1123,7 @@ async function loadAllUserSettings() {
     currentViewMode = 'tech';
     currentStatus = 'new';
     currentRole = 'Virtual Assistant';
-  } else if (settings.status) {
+  } else if (settings.status && settings.status !== 'bulacan') {
     currentStatus = settings.status;
   }
 
@@ -1153,8 +1155,23 @@ function syncFilterControlsUI() {
 
   const bulacanQcCb = document.getElementById('bulacan-qc-checkbox');
   if (bulacanQcCb) bulacanQcCb.checked = bulacanIncludeQC;
+  window.bulacanIncludeQC = bulacanIncludeQC;
   const bulacanQcWrap = document.getElementById('bulacan-qc-toggle');
   if (bulacanQcWrap) bulacanQcWrap.style.display = bulacanMode ? '' : 'none';
+  const bulacanSwitch = document.getElementById('bulacan-source-switch');
+  if (bulacanSwitch) bulacanSwitch.hidden = !bulacanMode;
+  const bJobsBtn = document.getElementById('btn-bulacan-view-jobs');
+  const bCoBtn = document.getElementById('btn-bulacan-view-companies');
+  const bAddBtn = document.getElementById('btn-bulacan-add-company');
+  if (bJobsBtn) {
+    bJobsBtn.classList.toggle('active', bulacanSubView === 'jobs');
+    bJobsBtn.setAttribute('aria-pressed', String(bulacanSubView === 'jobs'));
+  }
+  if (bCoBtn) {
+    bCoBtn.classList.toggle('active', bulacanSubView === 'companies');
+    bCoBtn.setAttribute('aria-pressed', String(bulacanSubView === 'companies'));
+  }
+  if (bAddBtn) bAddBtn.hidden = !(bulacanMode && bulacanSubView === 'companies');
 
   const seniorCb = document.getElementById('hide-senior-checkbox');
   if (seniorCb) seniorCb.checked = hideSenior;
@@ -1828,6 +1845,9 @@ function buildFilteredJobsFromRaw(rawServerJobs, { isVA, isSavedView, isAppliedV
 }
 
 async function loadJobs(options = {}) {
+  if (bulacanMode && bulacanSubView === 'companies' && currentStatus !== 'gmail' && typeof loadBulacanCompaniesIntoFeed === 'function') {
+    return await loadBulacanCompaniesIntoFeed();
+  }
   const bypassCache = Boolean(options && options.bypassCache);
   const sequence = ++loadJobsSequence;
   if (activeJobsController) activeJobsController.abort();
@@ -3656,6 +3676,9 @@ async function triggerSync(action = 'restart') {
     showToast('🔒 Only Admin can harvest and add new opportunities to the system. As a guest, you can explore, filter, and save opportunities!');
     return;
   }
+  if (bulacanMode && typeof triggerBulacanHeaderScrape === 'function') {
+    return triggerBulacanHeaderScrape(action);
+  }
 
   // Handle Pause
   if (action === 'pause') {
@@ -3982,7 +4005,6 @@ function setStatus(status, elem) {
   currentStatus = status;
 
   const gmailContainer = document.getElementById('gmail-hub-container');
-  const bulacanContainer = document.getElementById('bulacan-outreach-container');
   const controlDeck = document.querySelector('.control-deck');
   const jobFeed = document.getElementById('job-feed');
   const feedWorkspace = document.getElementById('feed-workspace');
@@ -3995,7 +4017,7 @@ function setStatus(status, elem) {
   document.querySelectorAll('.status-nav .status-tab').forEach(t => t.classList.remove('active'));
   if (elem) elem.classList.add('active');
 
-  if (status === 'gmail' || status === 'bulacan') {
+  if (status === 'gmail') {
     if (elem) elem.scrollIntoView({block: 'nearest', inline: 'nearest'});
     if (controlDeck) controlDeck.style.display = 'none';
     if (jobFeed) jobFeed.style.display = 'none';
@@ -4004,17 +4026,14 @@ function setStatus(status, elem) {
     if (pipelineHeader) pipelineHeader.style.display = 'none';
     if (syncActivity) syncActivity.style.display = 'none';
     if (stageFilterRow) stageFilterRow.style.display = 'none';
-    if (gmailContainer) gmailContainer.style.display = status === 'gmail' ? 'block' : 'none';
-    if (bulacanContainer) bulacanContainer.style.display = status === 'bulacan' ? 'block' : 'none';
-    persistSetting('status', status);
-    if (status === 'gmail') loadGmailHub();
-    if (status === 'bulacan' && typeof loadBulacanOutreach === 'function') loadBulacanOutreach();
+    if (gmailContainer) gmailContainer.style.display = 'block';
+    persistSetting('status', 'gmail');
+    loadGmailHub();
     return;
   }
 
-  // Restore main workspace when navigating away from Gmail / Bulacan Outreach
+  // Restore main workspace when navigating away from Gmail
   if (gmailContainer) gmailContainer.style.display = 'none';
-  if (bulacanContainer) bulacanContainer.style.display = 'none';
   if (controlDeck) controlDeck.style.display = '';
   if (feedWorkspace) feedWorkspace.style.display = '';
   if (jobFeed) jobFeed.style.display = '';
@@ -4147,22 +4166,30 @@ function toggleRemoteOnly(checkbox) {
 
 function toggleBulacanMode(checkbox) {
   bulacanMode = checkbox.checked;
-  const qcWrap = document.getElementById('bulacan-qc-toggle');
-  if (qcWrap) qcWrap.style.display = bulacanMode ? '' : 'none';
   if (!bulacanMode) {
     bulacanIncludeQC = false;
+    bulacanSubView = 'jobs';
     const qcChk = document.getElementById('bulacan-qc-checkbox');
     if (qcChk) qcChk.checked = false;
     persistSetting('bulacan_include_qc', '0');
   }
+  window.bulacanIncludeQC = bulacanIncludeQC;
   persistSetting('bulacan_mode', bulacanMode ? '1' : '0');
+  syncFilterControlsUI();
   if (typeof syncPresetSelect === 'function') syncPresetSelect();
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
   loadJobs();
 }
 
+function setBulacanSubView(view) {
+  bulacanSubView = view === 'companies' ? 'companies' : 'jobs';
+  syncFilterControlsUI();
+  loadJobs();
+}
+
 function toggleBulacanIncludeQC(checkbox) {
   bulacanIncludeQC = checkbox.checked;
+  window.bulacanIncludeQC = bulacanIncludeQC;
   persistSetting('bulacan_include_qc', bulacanIncludeQC ? '1' : '0');
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
   loadJobs();
@@ -4171,14 +4198,15 @@ function toggleBulacanIncludeQC(checkbox) {
 function clearBulacanMode() {
   bulacanMode = false;
   bulacanIncludeQC = false;
+  bulacanSubView = 'jobs';
+  window.bulacanIncludeQC = false;
   const chk = document.getElementById('bulacan-mode-checkbox');
   if (chk) chk.checked = false;
   const qcChk = document.getElementById('bulacan-qc-checkbox');
   if (qcChk) qcChk.checked = false;
-  const qcWrap = document.getElementById('bulacan-qc-toggle');
-  if (qcWrap) qcWrap.style.display = 'none';
   persistSetting('bulacan_mode', '0');
   persistSetting('bulacan_include_qc', '0');
+  syncFilterControlsUI();
   if (typeof updateActiveFilterIndicators === 'function') updateActiveFilterIndicators();
   loadJobs();
 }

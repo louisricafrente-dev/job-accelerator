@@ -1,8 +1,8 @@
-/* Near-Bulacan / SJDM 1-Ride Corridor Direct Company Outreach Tab */
+/* Centralized Bulacan Mode: renders Direct Companies inside #job-feed using native .job-card UI
+   and drives the header #sync-progress-banner when Bulacan Mode is active. */
 (function () {
   let outreachCompanies = [];
   let activeDraftCompanyId = null;
-  let outreachSearchTimer = null;
   let bulacanPollTimer = null;
   let wasBulacanRunning = false;
 
@@ -24,203 +24,204 @@
     if (typeof showToast === 'function') showToast(msg, type || 'info');
   }
 
-  function renderStats(stats) {
-    const strip = document.getElementById('bulacan-stats-strip');
-    const badge = document.getElementById('stat-bulacan');
-    if (badge && stats) badge.textContent = String(stats.total || 0);
-    if (!strip || !stats) return;
-    strip.innerHTML = [
-      { label: 'Total Companies', value: stats.total || 0 },
-      { label: 'With Email', value: stats.with_email || 0 },
-      { label: 'SJDM / Bulacan', value: stats.bulacan_core || 0 },
-      { label: '1-Ride Corridor', value: stats.one_ride || 0 },
-      { label: 'Emailed', value: stats.emailed || 0 },
-      { label: 'Replied', value: stats.replied || 0 },
-    ].map(m => `
-      <div class="gh-metric-card">
-        <span class="gh-metric-val">${m.value}</span>
-        <span class="gh-metric-label">${esc(m.label)}</span>
-      </div>
-    `).join('');
+  function sourceLabel(src) {
+    if (src === 'google_maps') return 'Google Maps';
+    if (src === 'jobs_db') return 'Jobs DB';
+    if (src === 'seed') return 'Verified Local';
+    return src || 'Manual';
   }
 
-  function statusBadgeClass(st) {
-    if (st === 'replied') return 'gh-offer';
-    if (st === 'emailed') return 'gh-interview';
-    if (st === 'follow_up') return 'gh-requirement';
-    if (st === 'drafted') return 'gh-assessment';
-    return '';
+  function tierBadgeClass(tier) {
+    if (tier === 'SJDM / Bulacan') return 'badge-level-junior';
+    if (tier === '1-Ride Corridor') return 'badge-level-mid';
+    return 'badge-level-unspecified';
   }
 
-  function renderCompanies() {
-    const feed = document.getElementById('bulacan-companies-feed');
-    const countEl = document.getElementById('bulacan-result-count');
+  function renderCompaniesInMainFeed() {
+    const feed = document.getElementById('job-feed');
+    const countEl = document.getElementById('search-count');
+    const contextEl = document.getElementById('summary-context');
+    const coCountBadge = document.getElementById('bulacan-co-count');
+    if (coCountBadge) coCountBadge.textContent = String(outreachCompanies.length);
     if (!feed) return;
-    if (countEl) countEl.textContent = `Showing ${outreachCompanies.length} compan${outreachCompanies.length === 1 ? 'y' : 'ies'}`;
+
+    if (countEl) {
+      const withEmail = outreachCompanies.filter(c => Boolean(c.contact_email)).length;
+      countEl.textContent = `${outreachCompanies.length} local companies (${withEmail} with email)`;
+    }
+    if (contextEl) {
+      contextEl.textContent = 'Bulacan Mode · Direct Cold-Email Outreach';
+    }
 
     if (!outreachCompanies.length) {
-      feed.innerHTML = `<div class="gh-status">No companies match your filters. Click <strong>Sync from Jobs DB</strong> or <strong>+ Add Company</strong> to populate your Near-Bulacan directory.</div>`;
+      feed.innerHTML = `
+        <div class="state-empty enhanced-empty-state">
+          <h3 class="empty-state-title">No companies match your search</h3>
+          <p class="empty-state-subtitle">Try clearing search text, enabling "+ Full QC", or click Restart in the header to harvest local businesses.</p>
+          <div class="empty-state-actions">
+            <button type="button" class="btn-empty-primary" onclick="openAddCompanyModal()">+ Add Company</button>
+          </div>
+        </div>`;
       return;
     }
 
-    feed.innerHTML = outreachCompanies.map(c => {
+    feed.innerHTML = outreachCompanies.map((c, idx) => {
+      const primaryUrl = (c.careers_url || c.website || c.facebook_url || '').trim();
+      const hasUrl = /^https?:\/\//i.test(primaryUrl);
       const hasEmail = Boolean(c.contact_email);
-      const tierTag = c.commute_tier === 'SJDM / Bulacan' ? 'gh-offer' : (c.commute_tier === '1-Ride Corridor' ? 'gh-interview' : 'gh-assessment');
+      const statusLabel = String(c.outreach_status || 'new').replace('_', ' ');
+
       return `
-        <article class="gh-card" data-company-id="${c.id}">
-          <div class="gh-card-head" style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">
-            <div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
-                <span class="gh-tag ${tierTag}">${esc(c.commute_tier)}</span>
-                <span class="gh-tag">${esc(c.category)}</span>
-                <span class="gh-tag ${statusBadgeClass(c.outreach_status)}">${esc(c.outreach_status.replace('_', ' '))}</span>
-              </div>
-              <h3 style="margin:2px 0 4px;font-size:1.05rem;">${esc(c.name)}</h3>
-              <p class="gh-muted" style="margin:0;">${esc(c.location || 'Bulacan / North QC Corridor')}</p>
+        <div class="job-card" id="company-card-${idx}">
+          <div class="job-main-block">
+            <div class="job-headline">
+              ${hasUrl
+                ? `<a href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer" class="job-title-link">${esc(c.name)}</a>`
+                : `<span class="job-title-link" style="cursor:default;">${esc(c.name)}</span>`
+              }
+              <span class="company-identifier">· ${esc(c.category)}</span>
+              <span class="badge-date ${c.outreach_status === 'emailed' ? 'date-recent' : ''}">${esc(statusLabel)}</span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <select class="filter-select" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)" style="min-width:130px;">
-                ${['new', 'drafted', 'emailed', 'follow_up', 'replied', 'not_interested'].map(s =>
-                  `<option value="${s}" ${c.outreach_status === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`
-                ).join('')}
-              </select>
-              <button type="button" class="btn-gmail-refresh" onclick="openOutreachDraftModal(${c.id})">Cold Email</button>
+
+            <div class="job-meta-row">
+              <span class="badge-platform">${esc(sourceLabel(c.source))}</span>
+              <span class="badge-level ${tierBadgeClass(c.commute_tier)}">${esc(c.commute_tier)}</span>
+              <span class="job-location-tag">${esc(c.location || 'Bulacan / North QC Corridor')}</span>
+              ${hasEmail ? `<span class="job-skills-matched">${esc(c.contact_email)}</span>` : ''}
+              ${c.contact_phone ? `<span class="badge-date">${esc(c.contact_phone)}</span>` : ''}
+              ${c.last_contacted_at ? `<span class="badge-date date-recent">Emailed ${esc(c.last_contacted_at)}</span>` : ''}
             </div>
+
+            ${c.notes ? `<div class="job-meta-row" style="margin-top:4px;"><span class="job-description-note" style="margin:0;">${esc(c.notes)}</span></div>` : ''}
           </div>
 
-          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:0.88rem;">
-            <span><strong>Email:</strong> ${hasEmail ? `<a href="mailto:${esc(c.contact_email)}">${esc(c.contact_email)}</a>` : '<span class="gh-muted">Not set yet</span>'}</span>
-            ${c.contact_phone ? `<span><strong>Phone:</strong> ${esc(c.contact_phone)}</span>` : ''}
-            ${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener">Website &nearr;</a>` : ''}
-            ${c.careers_url ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener">Careers Page &nearr;</a>` : ''}
-            ${c.facebook_url ? `<a href="${esc(c.facebook_url)}" target="_blank" rel="noopener">Facebook &nearr;</a>` : ''}
-            ${c.last_contacted_at ? `<span class="gh-muted">Last emailed: ${esc(c.last_contacted_at)}</span>` : ''}
+          <div class="job-actions">
+            <button type="button" class="btn-card btn-card-primary" onclick="openOutreachDraftModal(${c.id})">Cold Email</button>
+            ${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer" class="btn-card">Site ↗</a>` : ''}
+            ${c.careers_url && c.careers_url !== c.website ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">Careers ↗</a>` : ''}
+            <select class="filter-select" style="min-width:116px;height:32px;padding:2px 8px;font-size:12px;" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)">
+              ${['new', 'drafted', 'emailed', 'follow_up', 'replied', 'not_interested'].map(s =>
+                `<option value="${s}" ${c.outreach_status === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`
+              ).join('')}
+            </select>
+            <button type="button" class="btn-card" onclick="promptUpdateCompanyEmail(${c.id}, '${esc(c.contact_email)}')" title="Set or edit HR email">Email</button>
           </div>
-
-          ${c.notes ? `<p class="gh-muted" style="margin:8px 0 0;font-size:0.86rem;">${esc(c.notes)}</p>` : ''}
-
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;">
-            <input type="email" id="inline-email-${c.id}" value="${esc(c.contact_email)}" placeholder="Add/update HR email..." class="custom-preset-input" style="max-width:260px;" />
-            <button type="button" class="btn-subtle" onclick="saveInlineOutreachEmail(${c.id})">Save Email</button>
-            <button type="button" class="btn-subtle" onclick="deleteOutreachCompanyRow(${c.id})" style="margin-left:auto;">Remove</button>
-          </div>
-        </article>
+        </div>
       `;
     }).join('');
   }
 
-  async function loadBulacanOutreach() {
-    const feed = document.getElementById('bulacan-companies-feed');
-    if (feed) feed.setAttribute('aria-busy', 'true');
+  async function loadBulacanCompaniesIntoFeed() {
+    const feed = document.getElementById('job-feed');
+    const loadMoreBtn = document.getElementById('load-more-btn');
+    if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+    if (feed) {
+      feed.innerHTML = '<div class="job-card-skeleton" aria-hidden="true"></div><div class="job-card-skeleton" aria-hidden="true"></div>';
+    }
+
     const params = new URLSearchParams();
-    const search = document.getElementById('bulacan-search-input')?.value?.trim() || '';
-    const tier = document.getElementById('bulacan-tier-filter')?.value || 'all';
-    const category = document.getElementById('bulacan-category-filter')?.value || 'all';
-    const status = document.getElementById('bulacan-status-filter')?.value || 'all';
-    const hasEmailOnly = document.getElementById('bulacan-email-only')?.checked || false;
+    const search = document.getElementById('search-input')?.value?.trim() || '';
+    const includeQC = Boolean(window.bulacanIncludeQC);
     if (search) params.set('search', search);
-    if (tier !== 'all') params.set('tier', tier);
-    if (category !== 'all') params.set('category', category);
-    if (status !== 'all') params.set('status', status);
-    if (hasEmailOnly) params.set('has_email_only', '1');
+    params.set('limit', '250');
 
     try {
       const resp = await fetch(`/api/outreach/companies?${params.toString()}`, { headers: authHeaders() });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      outreachCompanies = data.companies || [];
-      renderStats(data.stats || {});
-      renderCompanies();
+      let list = data.companies || [];
+      if (!includeQC) {
+        list = list.filter(c => c.commute_tier !== 'Quezon City');
+      }
+      outreachCompanies = list;
+      renderCompaniesInMainFeed();
     } catch (err) {
-      if (feed) feed.innerHTML = `<div class="gh-status">Could not load companies: ${esc(err.message)}</div>`;
-    } finally {
-      if (feed) feed.setAttribute('aria-busy', 'false');
+      if (feed) {
+        feed.innerHTML = `<div class="state-empty"><p>Could not load Bulacan companies: ${esc(err.message)}</p></div>`;
+      }
     }
-    pollBulacanScrapeStatus();
   }
 
-  function renderBulacanProgress(st) {
+  function renderBulacanHeaderProgress(st) {
     if (!st) return;
-    const stateEl = document.getElementById('bulacan-progress-state');
-    const stepEl = document.getElementById('bulacan-progress-step');
-    const detailEl = document.getElementById('bulacan-progress-detail');
-    const fillEl = document.getElementById('bulacan-progress-fill');
-    const pctEl = document.getElementById('bulacan-progress-pct');
-    const jobsEl = document.getElementById('bulacan-progress-jobs');
-    const coEl = document.getElementById('bulacan-progress-companies');
-    const emailEl = document.getElementById('bulacan-progress-emails');
-    const startBtn = document.getElementById('btn-bulacan-scrape-all');
-    const stopBtn = document.getElementById('btn-bulacan-scrape-stop');
+    const banner = document.getElementById('sync-progress-banner');
+    const fill = document.getElementById('progress-fill');
+    const stateBadge = document.getElementById('progress-state-badge');
+    const searchesPill = document.getElementById('progress-searches-pill');
+    const addedPill = document.getElementById('progress-added-pill');
+    const pctBadge = document.getElementById('progress-pct-badge');
+    const playBtn = document.getElementById('btn-sync-play');
+    const playTxt = document.getElementById('play-text');
 
     const pct = Math.max(0, Math.min(100, Number(st.pct || 0)));
-    if (stateEl) stateEl.textContent = (st.state || 'idle').toUpperCase();
-    if (stepEl) stepEl.textContent = st.step || 'Bulacan Scraper Ready';
-    if (detailEl) detailEl.textContent = st.detail || '';
-    if (fillEl) fillEl.style.width = `${pct}%`;
-    if (pctEl) pctEl.textContent = `${pct}%`;
-    if (jobsEl) jobsEl.textContent = `+${st.jobs_added || 0} jobs (${st.jobs_fetched || 0} found)`;
-    if (coEl) coEl.textContent = `${st.companies_processed || 0} companies${st.gmaps_discovered ? ` (${st.gmaps_discovered} Maps)` : ''}`;
-    if (emailEl) emailEl.textContent = `${st.emails_crawled || 0} emails`;
-    if (startBtn) startBtn.disabled = Boolean(st.running);
-    if (stopBtn) stopBtn.hidden = !st.running;
+    if (banner) banner.style.display = (st.running || st.state === 'complete') ? 'block' : 'none';
+    if (fill) fill.style.width = `${pct}%`;
+    if (stateBadge) stateBadge.textContent = st.running ? 'Bulacan Sync' : (st.state === 'complete' ? 'Done' : (st.state || 'Idle'));
+    if (searchesPill) searchesPill.textContent = st.step || `${st.companies_processed || 0} companies`;
+    if (addedPill) addedPill.textContent = `+${st.jobs_added || 0} jobs · ${st.emails_crawled || 0} emails`;
+    if (pctBadge) pctBadge.textContent = `${pct}%`;
+    if (playBtn) playBtn.classList.toggle('is-running', Boolean(st.running));
+    if (playTxt) playTxt.textContent = st.running ? 'Syncing...' : 'Resume';
   }
 
-  async function pollBulacanScrapeStatus() {
+  async function pollBulacanHeaderScrape() {
     clearTimeout(bulacanPollTimer);
     try {
       const resp = await fetch('/api/outreach/bulacan-scrape/status', { headers: authHeaders() });
       if (!resp.ok) return;
       const st = await resp.json();
-      renderBulacanProgress(st);
+      renderBulacanHeaderProgress(st);
       if (st.running) {
         wasBulacanRunning = true;
-        bulacanPollTimer = setTimeout(pollBulacanScrapeStatus, 1800);
+        bulacanPollTimer = setTimeout(pollBulacanHeaderScrape, 1800);
       } else if (wasBulacanRunning) {
         wasBulacanRunning = false;
-        notify(`Bulacan scrape finished: +${st.jobs_added || 0} jobs, ${st.companies_processed || 0} companies, ${st.emails_crawled || 0} emails.`, 'success');
-        loadBulacanOutreach();
+        notify(`Bulacan scrape complete: +${st.jobs_added || 0} jobs, ${st.companies_processed || 0} companies, ${st.emails_crawled || 0} emails.`, 'success');
+        if (typeof loadJobs === 'function') loadJobs(true);
       }
     } catch (_) {}
   }
 
-  async function startBulacanScrape(mode) {
+  async function triggerBulacanHeaderScrape(action) {
+    if (action === 'stop' || action === 'pause') {
+      const resp = await fetch('/api/outreach/bulacan-scrape/stop', { method: 'POST', headers: authHeaders() });
+      if (resp.ok) {
+        const st = await resp.json();
+        renderBulacanHeaderProgress(st);
+        notify('Stopping Bulacan scraper...', 'info');
+      }
+      return;
+    }
+
     const resp = await fetch('/api/outreach/bulacan-scrape/start', {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ mode: mode || 'all', include_osm: true, include_qc: true, days: 14 }),
+      body: JSON.stringify({
+        mode: 'all',
+        include_osm: false,
+        include_qc: Boolean(window.bulacanIncludeQC),
+        days: 14,
+      }),
     });
     if (!resp.ok) {
       notify('Could not start Bulacan scraper (admin login required).', 'error');
       return;
     }
     const data = await resp.json();
-    if (data.status) renderBulacanProgress(data.status);
+    if (data.status) renderBulacanHeaderProgress(data.status);
     wasBulacanRunning = true;
-    notify('Started separate Bulacan scraper + OSM company harvester.', 'info');
-    pollBulacanScrapeStatus();
+    notify('Started Bulacan Mode scraper + local company harvester.', 'info');
+    pollBulacanHeaderScrape();
   }
 
-  async function stopBulacanScrape() {
-    const resp = await fetch('/api/outreach/bulacan-scrape/stop', {
-      method: 'POST',
-      headers: authHeaders(),
-    });
-    if (resp.ok) {
-      const st = await resp.json();
-      renderBulacanProgress(st);
-      notify('Stopping Bulacan scraper...', 'info');
-    }
+  function openAddCompanyModal() {
+    const modal = document.getElementById('bulacan-add-modal');
+    if (modal) modal.style.display = 'flex';
   }
 
-  function handleBulacanSearch() {
-    clearTimeout(outreachSearchTimer);
-    outreachSearchTimer = setTimeout(loadBulacanOutreach, 220);
-  }
-
-  function toggleAddCompanyForm(force) {
-    const form = document.getElementById('bulacan-add-company-form');
-    if (!form) return;
-    form.hidden = typeof force === 'boolean' ? !force : !form.hidden;
+  function closeAddCompanyModal() {
+    const modal = document.getElementById('bulacan-add-modal');
+    if (modal) modal.style.display = 'none';
   }
 
   async function submitNewOutreachCompany(ev) {
@@ -253,9 +254,9 @@
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
-    toggleAddCompanyForm(false);
-    notify('Company saved to Bulacan Outreach directory.', 'success');
-    loadBulacanOutreach();
+    closeAddCompanyModal();
+    notify('Company added to Bulacan Mode directory.', 'success');
+    loadBulacanCompaniesIntoFeed();
   }
 
   async function updateOutreachStatus(companyId, newStatus) {
@@ -265,51 +266,22 @@
       body: JSON.stringify({ outreach_status: newStatus }),
     });
     if (resp.ok) {
-      notify(`Status updated to ${newStatus.replace('_', ' ')}`, 'success');
-      loadBulacanOutreach();
+      notify(`Updated status to ${newStatus.replace('_', ' ')}.`, 'success');
+      loadBulacanCompaniesIntoFeed();
     }
   }
 
-  async function saveInlineOutreachEmail(companyId) {
-    const input = document.getElementById(`inline-email-${companyId}`);
-    const email = input ? input.value.trim() : '';
+  async function promptUpdateCompanyEmail(companyId, currentEmail) {
+    const email = window.prompt('Enter HR / Contact Email:', currentEmail || '');
+    if (email === null) return;
     const resp = await fetch(`/api/outreach/companies/${companyId}`, {
       method: 'PUT',
       headers: authHeaders(),
-      body: JSON.stringify({ contact_email: email }),
+      body: JSON.stringify({ contact_email: email.trim() }),
     });
     if (resp.ok) {
-      notify('Contact email saved.', 'success');
-      loadBulacanOutreach();
-    }
-  }
-
-  async function deleteOutreachCompanyRow(companyId) {
-    const resp = await fetch(`/api/outreach/companies/${companyId}/delete`, {
-      method: 'POST',
-      headers: authHeaders(),
-    });
-    if (resp.ok) {
-      notify('Company removed.', 'info');
-      loadBulacanOutreach();
-    }
-  }
-
-  async function syncOutreachCompaniesFromJobs(btn) {
-    if (btn) btn.disabled = true;
-    try {
-      const resp = await fetch('/api/outreach/companies/sync-from-jobs', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ include_full_qc: true }),
-      });
-      const data = await resp.json();
-      notify(`Synced ${data.synced || 0} Near-Bulacan / QC companies from Jobs DB.`, 'success');
-      loadBulacanOutreach();
-    } catch (err) {
-      notify('Sync failed: ' + err.message, 'error');
-    } finally {
-      if (btn) btn.disabled = false;
+      notify('Contact email updated.', 'success');
+      loadBulacanCompaniesIntoFeed();
     }
   }
 
@@ -326,12 +298,12 @@
     document.getElementById('draft-to').value = draft.to || '';
     document.getElementById('draft-subject').value = draft.subject || '';
     document.getElementById('draft-body').value = draft.body || '';
-    if (modal) modal.hidden = false;
+    if (modal) modal.style.display = 'flex';
   }
 
   function closeOutreachDraftModal() {
     const modal = document.getElementById('outreach-draft-modal');
-    if (modal) modal.hidden = true;
+    if (modal) modal.style.display = 'none';
     activeDraftCompanyId = null;
   }
 
@@ -356,20 +328,17 @@
     closeOutreachDraftModal();
   }
 
-  window.loadBulacanOutreach = loadBulacanOutreach;
-  window.handleBulacanSearch = handleBulacanSearch;
-  window.toggleAddCompanyForm = toggleAddCompanyForm;
+  window.loadBulacanCompaniesIntoFeed = loadBulacanCompaniesIntoFeed;
+  window.triggerBulacanHeaderScrape = triggerBulacanHeaderScrape;
+  window.pollBulacanHeaderScrape = pollBulacanHeaderScrape;
+  window.openAddCompanyModal = openAddCompanyModal;
+  window.closeAddCompanyModal = closeAddCompanyModal;
   window.submitNewOutreachCompany = submitNewOutreachCompany;
   window.updateOutreachStatus = updateOutreachStatus;
-  window.saveInlineOutreachEmail = saveInlineOutreachEmail;
-  window.deleteOutreachCompanyRow = deleteOutreachCompanyRow;
-  window.syncOutreachCompaniesFromJobs = syncOutreachCompaniesFromJobs;
+  window.promptUpdateCompanyEmail = promptUpdateCompanyEmail;
   window.openOutreachDraftModal = openOutreachDraftModal;
   window.closeOutreachDraftModal = closeOutreachDraftModal;
   window.copyOutreachDraft = copyOutreachDraft;
   window.openOutreachInGmail = openOutreachInGmail;
   window.markActiveDraftEmailed = markActiveDraftEmailed;
-  window.startBulacanScrape = startBulacanScrape;
-  window.stopBulacanScrape = stopBulacanScrape;
-  window.pollBulacanScrapeStatus = pollBulacanScrapeStatus;
 })();
