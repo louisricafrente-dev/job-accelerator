@@ -1157,7 +1157,6 @@ function syncFilterControlsUI() {
   }
   const bulacanQcBtn = document.getElementById('bulacan-qc-toggle');
   if (bulacanQcBtn) {
-    bulacanQcBtn.hidden = !bulacanMode;
     bulacanQcBtn.classList.toggle('active', bulacanIncludeQC);
     bulacanQcBtn.setAttribute('aria-pressed', String(bulacanIncludeQC));
   }
@@ -1165,8 +1164,8 @@ function syncFilterControlsUI() {
   if (typeof document !== 'undefined' && document.body && document.body.classList) {
     document.body.classList.toggle('is-bulacan-mode', bulacanMode);
   }
-  const bulacanSwitch = document.getElementById('bulacan-source-switch');
-  if (bulacanSwitch) bulacanSwitch.hidden = !bulacanMode;
+  const bulacanBar = document.getElementById('bulacan-context-bar');
+  if (bulacanBar) bulacanBar.hidden = !bulacanMode;
   const bJobsBtn = document.getElementById('btn-bulacan-view-jobs');
   const bCoBtn = document.getElementById('btn-bulacan-view-companies');
   const bAddBtn = document.getElementById('btn-bulacan-add-company');
@@ -1185,6 +1184,8 @@ function syncFilterControlsUI() {
   document.body.classList.toggle('is-bulacan-companies', companiesView);
   const filterStrip = document.getElementById('filter-strip');
   if (filterStrip) filterStrip.hidden = companiesView;
+  const coFilters = document.getElementById('bulacan-company-filters');
+  if (coFilters) coFilters.hidden = !companiesView;
 
   const seniorCb = document.getElementById('hide-senior-checkbox');
   if (seniorCb) seniorCb.checked = hideSenior;

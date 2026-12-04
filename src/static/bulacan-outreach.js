@@ -31,10 +31,34 @@
     return src || 'Manual';
   }
 
-  function tierBadgeClass(tier) {
-    if (tier === 'SJDM / Bulacan') return 'badge-level-junior';
-    if (tier === '1-Ride Corridor') return 'badge-level-mid';
-    return 'badge-level-unspecified';
+  const ICON = {
+    mail: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>',
+    pin: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
+    phone: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/></svg>',
+    link: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  };
+  let companyFilter = 'all';
+
+  function tierChipClass(tier) {
+    if (tier === 'SJDM / Bulacan') return 'tier-sjdm';
+    if (tier === '1-Ride Corridor') return 'tier-ride';
+    return '';
+  }
+
+  function visibleCompanies() {
+    if (companyFilter === 'has_email') return outreachCompanies.filter(c => Boolean(c.contact_email));
+    if (companyFilter === 'emailed') return outreachCompanies.filter(c => c.outreach_status === 'emailed');
+    return outreachCompanies;
+  }
+
+  function setBulacanCompanyFilter(f) {
+    companyFilter = ['has_email', 'emailed'].includes(f) ? f : 'all';
+    document.querySelectorAll('[data-company-filter]').forEach(btn => {
+      const on = btn.getAttribute('data-company-filter') === companyFilter;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    renderCompaniesInMainFeed();
   }
 
   function renderCompaniesInMainFeed() {
@@ -45,73 +69,67 @@
     if (coCountBadge) coCountBadge.textContent = String(outreachCompanies.length);
     if (!feed) return;
 
+    const list = visibleCompanies();
     if (countEl) {
-      const withEmail = outreachCompanies.filter(c => Boolean(c.contact_email)).length;
-      countEl.textContent = `${outreachCompanies.length} local companies (${withEmail} with email)`;
+      const withEmail = list.filter(c => Boolean(c.contact_email)).length;
+      countEl.textContent = `${list.length} local companies (${withEmail} with email)`;
     }
-    if (contextEl) {
-      contextEl.textContent = 'Bulacan Mode · Direct Cold-Email Outreach';
-    }
+    if (contextEl) contextEl.textContent = 'Bulacan Mode: direct cold-email outreach';
 
-    if (!outreachCompanies.length) {
+    if (!list.length) {
       feed.innerHTML = `
         <div class="state-empty enhanced-empty-state">
-          <h3 class="empty-state-title">No companies match your search</h3>
-          <p class="empty-state-subtitle">Try clearing search text, enabling "+ Full QC", or click Harvest to discover local businesses.</p>
-          <div class="empty-state-actions">
-            <button type="button" class="btn-empty-primary" onclick="openAddCompanyModal()">+ Add Company</button>
-          </div>
+          <h3 class="empty-state-title">No companies match</h3>
+          <p class="empty-state-subtitle">Clear the search or filter, turn on + Full QC, or click Harvest to discover local businesses.</p>
         </div>`;
       return;
     }
 
-    feed.innerHTML = outreachCompanies.map((c, idx) => {
+    feed.innerHTML = list.map(c => {
       const primaryUrl = (c.careers_url || c.website || c.facebook_url || '').trim();
       const hasUrl = /^https?:\/\//i.test(primaryUrl);
-      const hasEmail = Boolean(c.contact_email);
-      const statusLabel = String(c.outreach_status || 'new').replace('_', ' ');
-
+      const status = String(c.outreach_status || 'new');
+      const statusLabel = status.replace(/_/g, ' ');
+      const statusClass = 'is-' + status.replace(/_/g, '-');
+      const title = hasUrl
+        ? `<a href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer" class="bulacan-card-title">${esc(c.name)}</a>`
+        : `<h3 class="bulacan-card-title">${esc(c.name)}</h3>`;
+      const links = [
+        c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer" class="btn-bulacan-ghost">Site ${ICON.link}</a>` : '',
+        c.facebook_url ? `<a href="${esc(c.facebook_url)}" target="_blank" rel="noopener noreferrer" class="btn-bulacan-ghost">Facebook ${ICON.link}</a>` : '',
+        c.careers_url && c.careers_url !== c.website ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener noreferrer" class="btn-bulacan-ghost">${c.source === 'jobs_db' ? 'Job post' : 'Careers'} ${ICON.link}</a>` : '',
+        `<button type="button" class="btn-bulacan-ghost" onclick="promptUpdateCompanyEmail(${c.id}, '${esc(c.contact_email)}')">${c.contact_email ? 'Edit email' : 'Add email'}</button>`,
+      ].join('');
       return `
-        <div class="job-card" id="company-card-${idx}">
-          <div class="job-main-block">
-            <div class="job-headline">
-              ${hasUrl
-                ? `<a href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer" class="job-title-link">${esc(c.name)}</a>`
-                : `<span class="job-title-link" style="cursor:default;">${esc(c.name)}</span>`
-              }
-              <span class="company-identifier">· ${esc(c.category)}</span>
-              <span class="badge-date ${c.outreach_status === 'emailed' ? 'date-recent' : ''}">${esc(statusLabel)}</span>
+        <article class="bulacan-company-card">
+          <div class="bulacan-card-body">
+            <div class="bulacan-card-header">
+              ${title}
+              <span class="bulacan-card-category">${esc(c.category)}</span>
+              <span class="bulacan-status-pill ${statusClass}">${esc(statusLabel)}</span>
             </div>
-
-            <div class="job-meta-row">
-              <span class="badge-platform">${esc(sourceLabel(c.source))}</span>
-              <span class="badge-level ${tierBadgeClass(c.commute_tier)}">${esc(c.commute_tier)}</span>
-              <span class="job-location-tag">${esc(c.location || 'Bulacan / North QC Corridor')}</span>
-              ${hasEmail ? `<span class="job-skills-matched">${esc(c.contact_email)}</span>` : ''}
-              ${c.contact_phone ? `<span class="badge-date">${esc(c.contact_phone)}</span>` : ''}
-              ${c.last_contacted_at ? `<span class="badge-date date-recent">Emailed ${esc(c.last_contacted_at)}</span>` : ''}
+            <div class="bulacan-card-meta">
+              <span class="bulacan-meta-chip ${tierChipClass(c.commute_tier)}">${esc(c.commute_tier)}</span>
+              <span class="bulacan-meta-chip">${esc(sourceLabel(c.source))}</span>
+              <span class="bulacan-meta-chip">${ICON.pin}${esc(c.location || 'Bulacan / North QC corridor')}</span>
+              ${c.contact_email ? `<span class="bulacan-contact-chip">${ICON.mail}${esc(c.contact_email)}</span>` : ''}
+              ${c.contact_phone ? `<span class="bulacan-contact-chip">${ICON.phone}${esc(c.contact_phone)}</span>` : ''}
+              ${c.last_contacted_at ? `<span class="bulacan-meta-chip">Emailed ${esc(c.last_contacted_at)}</span>` : ''}
             </div>
-
-            ${c.notes ? `<div class="job-meta-row" style="margin-top:4px;"><span class="job-description-note" style="margin:0;">${esc(c.notes)}</span></div>` : ''}
+            ${c.notes ? `<p class="bulacan-card-notes">${esc(c.notes)}</p>` : ''}
           </div>
-
-          <div class="job-actions">
-            <button type="button" class="btn-card btn-card-primary" onclick="openOutreachDraftModal(${c.id})">Cold Email</button>
-            ${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer" class="btn-card">Site ↗</a>` : ''}
-            ${c.facebook_url ? `<a href="${esc(c.facebook_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">FB ↗</a>` : ''}
-            ${c.careers_url && c.careers_url !== c.website ? `<a href="${esc(c.careers_url)}" target="_blank" rel="noopener noreferrer" class="btn-card">${c.source === 'jobs_db' ? 'Job Post' : 'Careers'} ↗</a>` : ''}
-            <select class="filter-select" style="min-width:116px;height:32px;padding:2px 8px;font-size:12px;" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)">
+          <div class="bulacan-card-actions">
+            <button type="button" class="btn-bulacan-primary" onclick="openOutreachDraftModal(${c.id})">${ICON.mail} Cold email</button>
+            <select class="bulacan-status-select" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)">
               ${['new', 'drafted', 'emailed', 'follow_up', 'replied', 'not_interested'].map(s =>
-                `<option value="${s}" ${c.outreach_status === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`
+                `<option value="${s}" ${status === s ? 'selected' : ''}>${s.replace(/_/g, ' ')}</option>`
               ).join('')}
             </select>
-            <button type="button" class="btn-card" onclick="promptUpdateCompanyEmail(${c.id}, '${esc(c.contact_email)}')" title="Set or edit HR email">Email</button>
+            <div class="bulacan-card-links">${links}</div>
           </div>
-        </div>
-      `;
+        </article>`;
     }).join('');
   }
-
   async function loadBulacanCompaniesIntoFeed() {
     const feed = document.getElementById('job-feed');
     const loadMoreBtn = document.getElementById('load-more-btn');
@@ -148,7 +166,7 @@
     if (!btn || !st) return;
     const state = st.state || 'idle';
     const busy = Boolean(st.running) || state === 'queued' || state === 'stopping';
-    btn.classList.toggle('active', busy);
+    btn.classList.toggle('is-busy', busy);
     btn.setAttribute('aria-pressed', String(busy));
     if (st.running) btn.textContent = `Stop (${Math.max(0, Math.min(100, Number(st.pct || 0)))}%)`;
     else if (state === 'queued') btn.textContent = 'Queued...';
@@ -156,7 +174,6 @@
     else btn.textContent = 'Harvest';
     btn.title = st.step ? `${st.step} - ${st.jobs_added || 0} jobs, ${st.emails_crawled || 0} emails` : 'Run Near-Bulacan job scrape and local company harvest';
   }
-
   async function pollBulacanHarvestStatus() {
     clearTimeout(bulacanPollTimer);
     try {
@@ -179,7 +196,7 @@
 
   async function triggerBulacanHarvest() {
     const btn = document.getElementById('btn-bulacan-harvest');
-    const stopping = btn && btn.classList.contains('active');
+    const stopping = btn && btn.classList.contains('is-busy');
     const url = stopping ? '/api/outreach/bulacan-scrape/stop' : '/api/outreach/bulacan-scrape/start';
     const resp = await fetch(url, {
       method: 'POST',
@@ -312,6 +329,7 @@
   }
 
   window.loadBulacanCompaniesIntoFeed = loadBulacanCompaniesIntoFeed;
+  window.setBulacanCompanyFilter = setBulacanCompanyFilter;
   window.triggerBulacanHarvest = triggerBulacanHarvest;
   window.pollBulacanHarvestStatus = pollBulacanHarvestStatus;
   window.openAddCompanyModal = openAddCompanyModal;

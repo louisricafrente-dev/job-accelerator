@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <link rel="shortcut icon" href="/static/favicon.ico">
   <meta name="theme-color" content="#080c14">
-  <link rel="stylesheet" href="/static/style.css?v=20261122-perf-v4">
+  <link rel="stylesheet" href="/static/style.css?v=20261204-bulacan-v5">
   <link rel="stylesheet" href="/static/gmail-hub.css?v=20261122-perf-v4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,13 +25,11 @@
           <h1 class="brand-name">Job Accelerator</h1>
         </div>
         <div class="bulacan-header-mode" role="group" aria-label="Region Mode">
-          <button type="button" id="bulacan-mode-btn" class="bulacan-mode-pill" onclick="toggleBulacanModeButton()" aria-pressed="false" title="Switch entire dashboard to Near-Bulacan / SJDM 1-Ride Mode">
-            <span class="bulacan-mode-dot" aria-hidden="true"></span>
-            <span>Bulacan Mode</span>
+          <button type="button" id="bulacan-mode-btn" class="bulacan-mode-pill" onclick="toggleBulacanModeButton()" aria-pressed="false" title="Show only jobs and companies near San Jose del Monte, Bulacan">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>Bulacan</span>
           </button>
-          <button type="button" id="bulacan-qc-toggle" class="bulacan-qc-pill" onclick="toggleBulacanIncludeQCButton()" aria-pressed="false" hidden title="Include broader Quezon City (Cubao, Eastwood, Vertis North)">+ Full QC</button>
-        </div>
-      </div>
+        </div>      </div>
 
       <!-- Quick Status Segmented Nav -->
       <nav class="status-nav" aria-label="Job lists">
@@ -556,7 +554,24 @@
 
     <!-- Context Bar & Feed Statistics -->
     <div class="guest-demo-banner" role="note">Guest demo: sample jobs only. Changes are temporary; live applications and private Gmail are unavailable.</div>
-    <div class="feed-summary-bar">
+    <section id="bulacan-context-bar" class="bulacan-context-bar" aria-label="Bulacan Mode controls" hidden>
+      <div class="bulacan-bar-left">
+        <div id="bulacan-source-switch" class="bulacan-segmented" role="group" aria-label="Bulacan view">
+          <button type="button" id="btn-bulacan-view-jobs" class="bulacan-seg-btn active" onclick="setBulacanSubView('jobs')" aria-pressed="true">Job Posts</button>
+          <button type="button" id="btn-bulacan-view-companies" class="bulacan-seg-btn" onclick="setBulacanSubView('companies')" aria-pressed="false">Companies <span id="bulacan-co-count" class="bulacan-count-pill">0</span></button>
+        </div>
+        <button type="button" id="bulacan-qc-toggle" class="bulacan-bar-btn" onclick="toggleBulacanIncludeQCButton()" aria-pressed="false" title="Also include broader Quezon City (Cubao, Eastwood, Vertis North)">+ Full QC</button>
+      </div>
+      <div class="bulacan-bar-right">
+        <div id="bulacan-company-filters" class="bulacan-segmented" role="group" aria-label="Company filter" hidden>
+          <button type="button" class="bulacan-seg-btn active" data-company-filter="all" onclick="setBulacanCompanyFilter('all')" aria-pressed="true">All</button>
+          <button type="button" class="bulacan-seg-btn" data-company-filter="has_email" onclick="setBulacanCompanyFilter('has_email')" aria-pressed="false">Has email</button>
+          <button type="button" class="bulacan-seg-btn" data-company-filter="emailed" onclick="setBulacanCompanyFilter('emailed')" aria-pressed="false">Emailed</button>
+        </div>
+        <button type="button" id="btn-bulacan-add-company" class="bulacan-bar-btn" onclick="openAddCompanyModal()" hidden>+ Add company</button>
+        <button type="button" id="btn-bulacan-harvest" class="bulacan-bar-btn bulacan-bar-btn-primary" onclick="triggerBulacanHarvest()" aria-pressed="false" hidden title="Run Near-Bulacan job scrape and local company harvest">Harvest</button>
+      </div>
+    </section>    <div class="feed-summary-bar">
       <div class="summary-left">
         <span id="search-count" class="summary-count">Loading opportunities...</span>
         <span class="summary-context" id="summary-context"></span>
@@ -566,12 +581,6 @@
         </button>
       </div>
       <div class="summary-right-tools">
-        <div id="bulacan-source-switch" class="summary-mode-buttons" hidden>
-          <button type="button" id="btn-bulacan-view-jobs" class="btn-summary-tool active" onclick="setBulacanSubView('jobs')" aria-pressed="true" title="Show Near-Bulacan job postings">Job Posts</button>
-          <button type="button" id="btn-bulacan-view-companies" class="btn-summary-tool" onclick="setBulacanSubView('companies')" aria-pressed="false" title="Show local companies for direct cold-email outreach">Companies (<span id="bulacan-co-count">0</span>)</button>
-          <button type="button" id="btn-bulacan-harvest" class="btn-summary-tool" onclick="triggerBulacanHarvest()" aria-pressed="false" hidden title="Run Near-Bulacan job scrape and local company harvest">Harvest</button>
-          <button type="button" id="btn-bulacan-add-company" class="btn-summary-tool" onclick="openAddCompanyModal()" hidden title="Add a local company">+ Add</button>
-        </div>
         <div class="summary-mode-buttons">
           <button type="button" id="btn-toggle-bulk-mode" class="btn-summary-tool" onclick="toggleBulkSelectMode()" aria-pressed="false" title="Select multiple jobs to save or archive in bulk">Bulk Select</button>
           <button type="button" id="btn-toggle-split-view" class="btn-summary-tool" onclick="toggleSplitViewMode()" aria-pressed="false" title="Preview the selected job description side-by-side">Split Preview</button>
@@ -664,71 +673,105 @@
       <button type="button" id="gmail-load-more" onclick="loadGmailHub(true)" hidden>Load more messages</button>
     </section>
 
-    <!-- Centralized Add Company Modal (matches native modal-overlay design) -->
-    <section id="bulacan-add-modal" class="sync-activity modal-overlay" style="display: none;" aria-label="Add company to outreach" onclick="if(event.target===this) closeAddCompanyModal()">
-      <div class="sync-activity-content" style="max-width: 580px;">
+    <!-- Add Company Modal -->
+    <section id="bulacan-add-modal" class="sync-activity modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="bulacan-add-title" onclick="if(event.target===this) closeAddCompanyModal()">
+      <div class="bulacan-modal-card">
         <div class="modal-header">
           <div class="modal-title-group">
-            <h2 class="modal-title">Add Company to Outreach</h2>
+            <h2 class="modal-title" id="bulacan-add-title">Add company</h2>
             <p class="modal-subtitle">Save a local Bulacan or 1-Ride company for direct cold-email outreach.</p>
           </div>
-          <button type="button" class="btn-modal-close" onclick="closeAddCompanyModal()" aria-label="Close">&times;</button>
+          <button type="button" class="btn-close-modal" onclick="closeAddCompanyModal()" aria-label="Close add company dialog">&times;</button>
         </div>
-        <form onsubmit="submitNewOutreachCompany(event)" style="display:flex;flex-direction:column;gap:10px;padding:16px 20px;">
-          <input type="text" id="new-co-name" class="filter-select" placeholder="Company Name *" required />
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <select id="new-co-category" class="filter-select">
-              <option value="Software / Agency">Software / Agency</option>
-              <option value="Startup">Startup</option>
-              <option value="BPO / Tech Support">BPO / Tech Support</option>
-              <option value="Corporate / Retail">Corporate / Retail</option>
-              <option value="Hospital / Healthcare">Hospital / Healthcare</option>
-              <option value="School / Academy">School / Academy</option>
-              <option value="Industrial / Logistics">Industrial / Logistics</option>
-              <option value="Government / LGU">Government / LGU</option>
-            </select>
-            <select id="new-co-tier" class="filter-select">
-              <option value="SJDM / Bulacan">SJDM / Bulacan</option>
-              <option value="1-Ride Corridor">1-Ride Corridor</option>
-              <option value="Quezon City">Quezon City</option>
-            </select>
+        <form class="bulacan-modal-form" onsubmit="submitNewOutreachCompany(event)">
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="new-co-name">Company name</label>
+            <input type="text" id="new-co-name" class="bulacan-input" required autocomplete="off" />
           </div>
-          <input type="text" id="new-co-location" class="filter-select" placeholder="Location (e.g. Tungkong Mangga, SJDM)" />
-          <input type="email" id="new-co-email" class="filter-select" placeholder="HR / Contact Email" />
-          <input type="url" id="new-co-website" class="filter-select" placeholder="Website URL" />
-          <input type="url" id="new-co-careers" class="filter-select" placeholder="Careers URL (optional)" />
-          <input type="text" id="new-co-notes" class="filter-select" placeholder="Notes (tech stack, roles, contacts)" />
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-            <button type="button" class="btn-subtle" onclick="closeAddCompanyModal()">Cancel</button>
-            <button type="submit" class="btn-subtle" style="border-color:var(--accent-cyan-border);color:var(--accent-cyan);">Save Company</button>
+          <div class="bulacan-form-grid">
+            <div class="bulacan-field">
+              <label class="bulacan-label" for="new-co-category">Category</label>
+              <select id="new-co-category" class="bulacan-select">
+                <option value="Software / Agency">Software / Agency</option>
+                <option value="Startup">Startup</option>
+                <option value="BPO / Tech Support">BPO / Tech Support</option>
+                <option value="Corporate / Retail">Corporate / Retail</option>
+                <option value="Hospital / Healthcare">Hospital / Healthcare</option>
+                <option value="School / Academy">School / Academy</option>
+                <option value="Industrial / Logistics">Industrial / Logistics</option>
+                <option value="Government / LGU">Government / LGU</option>
+              </select>
+            </div>
+            <div class="bulacan-field">
+              <label class="bulacan-label" for="new-co-tier">Area</label>
+              <select id="new-co-tier" class="bulacan-select">
+                <option value="SJDM / Bulacan">SJDM / Bulacan</option>
+                <option value="1-Ride Corridor">1-Ride Corridor</option>
+                <option value="Quezon City">Quezon City</option>
+              </select>
+            </div>
+          </div>
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="new-co-location">Location</label>
+            <input type="text" id="new-co-location" class="bulacan-input" placeholder="e.g. Tungkong Mangga, SJDM" />
+          </div>
+          <div class="bulacan-form-grid">
+            <div class="bulacan-field">
+              <label class="bulacan-label" for="new-co-email">HR / contact email</label>
+              <input type="email" id="new-co-email" class="bulacan-input" />
+            </div>
+            <div class="bulacan-field">
+              <label class="bulacan-label" for="new-co-website">Website</label>
+              <input type="url" id="new-co-website" class="bulacan-input" placeholder="https://" />
+            </div>
+          </div>
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="new-co-careers">Careers page <span class="bulacan-optional">optional</span></label>
+            <input type="url" id="new-co-careers" class="bulacan-input" placeholder="https://" />
+          </div>
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="new-co-notes">Notes <span class="bulacan-optional">optional</span></label>
+            <input type="text" id="new-co-notes" class="bulacan-input" placeholder="Tech stack, roles, contact person" />
+          </div>
+          <div class="bulacan-modal-footer">
+            <button type="button" class="btn-bulacan-secondary" onclick="closeAddCompanyModal()">Cancel</button>
+            <button type="submit" class="btn-bulacan-primary">Save company</button>
           </div>
         </form>
       </div>
     </section>
 
-    <!-- Centralized Cold Email Draft Modal -->
-    <section id="outreach-draft-modal" class="sync-activity modal-overlay" style="display: none;" aria-label="Cold outreach email draft" onclick="if(event.target===this) closeOutreachDraftModal()">
-      <div class="sync-activity-content" style="max-width: 680px;">
+    <!-- Cold Email Draft Modal -->
+    <section id="outreach-draft-modal" class="sync-activity modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="bulacan-draft-title" onclick="if(event.target===this) closeOutreachDraftModal()">
+      <div class="bulacan-modal-card bulacan-modal-wide">
         <div class="modal-header">
           <div class="modal-title-group">
-            <h2 class="modal-title">Cold Outreach Email</h2>
-            <p class="modal-subtitle">Grounded in your verified profile. Edit or open directly in Gmail.</p>
+            <h2 class="modal-title" id="bulacan-draft-title">Cold outreach email</h2>
+            <p class="modal-subtitle">Built from your verified profile. Edit it, then open in Gmail.</p>
           </div>
-          <button type="button" class="btn-modal-close" onclick="closeOutreachDraftModal()" aria-label="Close">&times;</button>
+          <button type="button" class="btn-close-modal" onclick="closeOutreachDraftModal()" aria-label="Close email draft dialog">&times;</button>
         </div>
-        <div style="display:flex;flex-direction:column;gap:10px;padding:16px 20px;">
-          <label class="filter-title">To <input type="email" id="draft-to" class="filter-select" style="width:100%;margin-top:4px;" /></label>
-          <label class="filter-title">Subject <input type="text" id="draft-subject" class="filter-select" style="width:100%;margin-top:4px;" /></label>
-          <label class="filter-title">Body <textarea id="draft-body" rows="12" class="filter-select" style="width:100%;margin-top:4px;font-family:var(--font-sans);line-height:1.5;resize:vertical;"></textarea></label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:4px;">
-            <button type="button" class="btn-subtle" onclick="copyOutreachDraft()">Copy Email</button>
-            <button type="button" class="btn-subtle" onclick="markActiveDraftEmailed()">Mark as Emailed</button>
-            <button type="button" class="btn-subtle" style="border-color:var(--accent-cyan-border);color:var(--accent-cyan);" onclick="openOutreachInGmail()">Open in Gmail ↗</button>
+        <div class="bulacan-modal-form">
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="draft-to">To</label>
+            <input type="email" id="draft-to" class="bulacan-input" />
+          </div>
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="draft-subject">Subject</label>
+            <input type="text" id="draft-subject" class="bulacan-input" />
+          </div>
+          <div class="bulacan-field">
+            <label class="bulacan-label" for="draft-body">Message</label>
+            <textarea id="draft-body" rows="12" class="bulacan-textarea"></textarea>
+          </div>
+          <div class="bulacan-modal-footer">
+            <button type="button" class="btn-bulacan-secondary" onclick="copyOutreachDraft()">Copy</button>
+            <button type="button" class="btn-bulacan-secondary" onclick="markActiveDraftEmailed()">Mark as emailed</button>
+            <button type="button" class="btn-bulacan-primary" onclick="openOutreachInGmail()">Open in Gmail</button>
           </div>
         </div>
       </div>
     </section>
-
   <!-- Background sync activity (On-Demand Modal Overlay) -->
   <section id="sync-activity" class="sync-activity modal-overlay" style="display: none;" aria-label="Background sync activity" onclick="if(event.target===this) toggleSyncLogModal(false)">
     <div class="sync-activity-content">
@@ -1259,9 +1302,9 @@
   </div>
   <button type="button" id="back-to-top" class="back-to-top" onclick="scrollBackToTop()" aria-label="Back to top" title="Back to top" hidden>↑</button>
 
-  <script src="/static/app.js?v=20261204-bulacan-v4"></script>
+  <script src="/static/app.js?v=20261204-bulacan-v5"></script>
   <script src="/static/gmail-hub.js?v=20261122-perf-v4"></script>
-  <script src="/static/bulacan-outreach.js?v=20261204-bulacan-v4"></script>
+  <script src="/static/bulacan-outreach.js?v=20261204-bulacan-v5"></script>
 </body>
 </html>
 

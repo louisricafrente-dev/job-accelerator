@@ -140,6 +140,12 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                 if not presence_saved:
                     set_user_setting(db_path, presence_key, json.dumps({"worker_id": worker_id, "last_seen_at": time.time()}))
                     presence_saved = True
+                try:
+                    from src.bulacan_runner import consume_bulacan_scrape_request, maybe_run_daily_bulacan_matrix
+                    consume_bulacan_scrape_request(db_path)
+                    maybe_run_daily_bulacan_matrix(db_path)
+                except Exception:
+                    logging.warning("Bulacan harvest check failed; continuing worker loop")
                 now = time.time()
                 command = inbox.read(db_path, key)
                 if command.get("status") == "queued" and now < command.get("local_deadline", 0):
@@ -179,13 +185,6 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                         claimed = inbox.claim(db_path, "local", worker_id, key=key)
                         if claimed:
                             run_claimed(db_path, claimed, aggregator, key)
-                else:
-                    try:
-                        from src.bulacan_runner import consume_bulacan_scrape_request, maybe_run_daily_bulacan_matrix
-                        consume_bulacan_scrape_request(db_path)
-                        maybe_run_daily_bulacan_matrix(db_path)
-                    except Exception:
-                        logging.warning("Daily Bulacan matrix harvest failed; continuing worker loop")
             except Exception:
                 logging.warning("Local worker operation failed; retrying in 60 seconds")
             stop.wait(inbox.POLL_SECONDS)
