@@ -4,6 +4,8 @@ import tempfile
 import unittest
 
 from src.bulacan_outreach import (
+    OUTREACH_STATUSES,
+    VALID_OUTREACH_STATUSES,
     classify_bulacan_tier,
     extract_first_public_email,
     generate_cold_email_draft,
@@ -104,6 +106,32 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
         self.assertEqual(draft["to"], "careers@qualimed.com.ph")
         self.assertIn("Louis Michael Ricafrente", draft["body"])
         self.assertIn("HeroApps", draft["body"])
+
+    def test_outreach_status_funnel_matches_pipeline(self):
+        # Company outreach must expose the same hiring stages as the job Pipeline.
+        for stage in ("screening", "tech_exam", "interview", "offer", "rejected"):
+            self.assertIn(stage, VALID_OUTREACH_STATUSES)
+        for stage in ("new", "drafted", "emailed", "follow_up", "replied",
+                      "not_interested", "bounced"):
+            self.assertIn(stage, VALID_OUTREACH_STATUSES)
+
+        company = upsert_outreach_company(self.db_path, {
+            "name": "Pipeline Parity Co",
+            "location": "Marilao, Bulacan",
+        })
+        for status in OUTREACH_STATUSES:
+            updated = update_outreach_company(self.db_path, company["id"], {"outreach_status": status})
+            self.assertEqual(updated["outreach_status"], status)
+
+        # follow_up refreshes the contact date like emailed does
+        followed = update_outreach_company(self.db_path, company["id"], {"outreach_status": "follow_up"})
+        self.assertTrue(followed["last_contacted_at"])
+
+        with self.assertRaises(ValueError):
+            update_outreach_company(self.db_path, company["id"], {"outreach_status": "bogus"})
+
+        listed = list_outreach_companies(self.db_path)
+        self.assertEqual(listed["statuses"], list(OUTREACH_STATUSES))
 
     def test_email_extractor_prefers_hr_and_ignores_junk(self):
         text = "Contact info@company.ph or careers@company.ph, ignore sentry@sentry.io and logo@2x.png"

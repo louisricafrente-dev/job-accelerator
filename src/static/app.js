@@ -1186,6 +1186,8 @@ function syncFilterControlsUI() {
   if (filterStrip) filterStrip.hidden = companiesView;
   const coFilters = document.getElementById('bulacan-company-filters');
   if (coFilters) coFilters.hidden = !companiesView;
+  const coStatusSummary = document.getElementById('bulacan-status-summary');
+  if (coStatusSummary) coStatusSummary.hidden = !companiesView;
 
   const seniorCb = document.getElementById('hide-senior-checkbox');
   if (seniorCb) seniorCb.checked = hideSenior;

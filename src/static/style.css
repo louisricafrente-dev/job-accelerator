@@ -6409,7 +6409,32 @@ a.bulacan-card-title:hover { color: var(--accent-cyan); }
 .bulacan-status-pill.is-drafted { background: var(--accent-indigo-bg); border-color: var(--accent-indigo-border); color: var(--accent-indigo); }
 .bulacan-status-pill.is-follow-up { background: var(--accent-amber-bg); border-color: var(--accent-amber-border); color: var(--accent-amber-bright); }
 .bulacan-status-pill.is-replied { background: var(--accent-cyan-bg); border-color: var(--accent-cyan-border); color: var(--accent-cyan); }
+.bulacan-status-pill.is-screening { background: var(--accent-cyan-bg); border-color: var(--accent-cyan-border); color: var(--accent-cyan); }
+.bulacan-status-pill.is-tech-exam { background: var(--accent-purple-bg); border-color: var(--accent-purple-border); color: var(--accent-purple); }
+.bulacan-status-pill.is-interview { background: var(--accent-indigo-bg); border-color: var(--accent-indigo-border); color: var(--accent-indigo); }
+.bulacan-status-pill.is-offer { background: var(--accent-emerald-bg); border-color: var(--accent-emerald-border); color: var(--accent-emerald-bright); }
+.bulacan-status-pill.is-rejected { background: var(--accent-rose-bg); border-color: var(--accent-rose-border); color: var(--accent-rose); }
+.bulacan-status-pill.is-bounced { background: var(--accent-rose-bg); border-color: var(--accent-rose-border); color: var(--accent-rose); }
 .bulacan-status-pill.is-not-interested { color: var(--text-tertiary); }
+
+.bulacan-status-summary { display: flex; flex-wrap: wrap; gap: 7px; margin: 2px 0 10px; }
+.bulacan-status-filter {
+  appearance: none;
+  cursor: pointer;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  line-height: 1.4;
+}
+.bulacan-status-filter:hover { border-color: currentColor; }
+.bulacan-status-filter.active { border-color: currentColor; font-weight: 700; }
+.bulacan-status-filter .bulacan-status-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  font-weight: 600;
+}
 
 .bulacan-card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bulacan-meta-chip,

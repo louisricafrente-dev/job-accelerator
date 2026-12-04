@@ -39,6 +39,27 @@
   };
   let companyFilter = 'all';
 
+  const STATUS_LABELS = {
+    new: 'New',
+    drafted: 'Drafted',
+    emailed: 'Emailed',
+    follow_up: 'Follow up',
+    replied: 'Replied',
+    screening: 'Screening',
+    tech_exam: 'Tech exam',
+    interview: 'Interview',
+    offer: 'Offer',
+    rejected: 'Rejected',
+    not_interested: 'Not interested',
+    bounced: 'Bounced',
+  };
+  const FALLBACK_STATUSES = Object.keys(STATUS_LABELS);
+  let outreachStatuses = FALLBACK_STATUSES.slice();
+
+  function statusLabel(status) {
+    return STATUS_LABELS[status] || String(status || '').replace(/_/g, ' ');
+  }
+
   function tierChipClass(tier) {
     if (tier === 'SJDM / Bulacan') return 'tier-sjdm';
     if (tier === '1-Ride Corridor') return 'tier-ride';
@@ -47,12 +68,32 @@
 
   function visibleCompanies() {
     if (companyFilter === 'has_email') return outreachCompanies.filter(c => Boolean(c.contact_email));
-    if (companyFilter === 'emailed') return outreachCompanies.filter(c => c.outreach_status === 'emailed');
+    if (outreachStatuses.includes(companyFilter)) {
+      return outreachCompanies.filter(c => (c.outreach_status || 'new') === companyFilter);
+    }
     return outreachCompanies;
   }
 
+  function renderStatusSummary() {
+    const el = document.getElementById('bulacan-status-summary');
+    if (!el) return;
+    const counts = {};
+    for (const c of outreachCompanies) {
+      const s = c.outreach_status || 'new';
+      counts[s] = (counts[s] || 0) + 1;
+    }
+    const pill = (key, label, count) => {
+      const active = companyFilter === key ? ' active' : '';
+      const cls = key === 'all' ? '' : ` is-${key.replace(/_/g, '-')}`;
+      return `<button type="button" class="bulacan-status-pill bulacan-status-filter${cls}${active}" data-status="${key}" onclick="setBulacanCompanyFilter('${key}')" aria-pressed="${active ? 'true' : 'false'}">${label} <span class="bulacan-status-count">${count}</span></button>`;
+    };
+    el.innerHTML = pill('all', 'All', outreachCompanies.length)
+      + outreachStatuses.map(s => pill(s, statusLabel(s), counts[s] || 0)).join('');
+  }
+
   function setBulacanCompanyFilter(f) {
-    companyFilter = ['has_email', 'emailed'].includes(f) ? f : 'all';
+    const valid = ['all', 'has_email'].concat(outreachStatuses);
+    companyFilter = valid.includes(f) ? f : 'all';
     document.querySelectorAll('[data-company-filter]').forEach(btn => {
       const on = btn.getAttribute('data-company-filter') === companyFilter;
       btn.classList.toggle('active', on);
@@ -68,6 +109,7 @@
     const coCountBadge = document.getElementById('bulacan-co-count');
     if (coCountBadge) coCountBadge.textContent = String(outreachCompanies.length);
     if (!feed) return;
+    renderStatusSummary();
 
     const list = visibleCompanies();
     if (countEl) {
@@ -89,7 +131,7 @@
       const primaryUrl = (c.careers_url || c.website || c.facebook_url || '').trim();
       const hasUrl = /^https?:\/\//i.test(primaryUrl);
       const status = String(c.outreach_status || 'new');
-      const statusLabel = status.replace(/_/g, ' ');
+      const label = statusLabel(status);
       const statusClass = 'is-' + status.replace(/_/g, '-');
       const title = hasUrl
         ? `<a href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer" class="bulacan-card-title">${esc(c.name)}</a>`
@@ -106,7 +148,7 @@
             <div class="bulacan-card-header">
               ${title}
               <span class="bulacan-card-category">${esc(c.category)}</span>
-              <span class="bulacan-status-pill ${statusClass}">${esc(statusLabel)}</span>
+              <span class="bulacan-status-pill ${statusClass}">${esc(label)}</span>
             </div>
             <div class="bulacan-card-meta">
               <span class="bulacan-meta-chip ${tierChipClass(c.commute_tier)}">${esc(c.commute_tier)}</span>
@@ -121,8 +163,8 @@
           <div class="bulacan-card-actions">
             <button type="button" class="btn-bulacan-primary" onclick="openOutreachDraftModal(${c.id})">${ICON.mail} Cold email</button>
             <select class="bulacan-status-select" aria-label="Outreach status for ${esc(c.name)}" onchange="updateOutreachStatus(${c.id}, this.value)">
-              ${['new', 'drafted', 'emailed', 'follow_up', 'replied', 'not_interested'].map(s =>
-                `<option value="${s}" ${status === s ? 'selected' : ''}>${s.replace(/_/g, ' ')}</option>`
+              ${outreachStatuses.map(s =>
+                `<option value="${s}" ${status === s ? 'selected' : ''}>${statusLabel(s)}</option>`
               ).join('')}
             </select>
             <div class="bulacan-card-links">${links}</div>
@@ -149,10 +191,16 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       let list = data.companies || [];
+      if (Array.isArray(data.statuses) && data.statuses.length) {
+        outreachStatuses = data.statuses;
+      }
       if (!includeQC) {
         list = list.filter(c => c.commute_tier !== 'Quezon City');
       }
       outreachCompanies = list;
+      if (companyFilter !== 'all' && companyFilter !== 'has_email' && !outreachStatuses.includes(companyFilter)) {
+        companyFilter = 'all';
+      }
       renderCompaniesInMainFeed();
     } catch (err) {
       if (feed) {

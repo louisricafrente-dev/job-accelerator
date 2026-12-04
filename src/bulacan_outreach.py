@@ -45,7 +45,13 @@ FULL_QC_TERMS = (
     "timog", "tomas morato", "katipunan", "kamuning", "diliman",
 )
 
-VALID_OUTREACH_STATUSES = {"new", "drafted", "emailed", "replied", "follow_up", "not_interested"}
+# Ordered outreach funnel, aligned with the job Pipeline stages.
+OUTREACH_STATUSES = (
+    "new", "drafted", "emailed", "follow_up", "replied",
+    "screening", "tech_exam", "interview", "offer",
+    "rejected", "not_interested", "bounced",
+)
+VALID_OUTREACH_STATUSES = set(OUTREACH_STATUSES)
 VALID_COMMUTE_TIERS = {"SJDM / Bulacan", "1-Ride Corridor", "Quezon City"}
 VALID_CATEGORIES = {
     "Software / Agency",
@@ -297,7 +303,7 @@ def update_outreach_company(db_path: str, company_id: int, changes: Dict[str, An
                 val_str = val_str.lower()
                 if val_str not in VALID_OUTREACH_STATUSES:
                     raise ValueError(f"Invalid outreach_status: {val_str}")
-                if val_str == "emailed" and not changes.get("last_contacted_at") and not existing["last_contacted_at"]:
+                if val_str in ("emailed", "follow_up") and not changes.get("last_contacted_at"):
                     sets.append("last_contacted_at = ?")
                     params.append(datetime.now().strftime("%Y-%m-%d"))
             if key == "contact_email":
@@ -386,6 +392,7 @@ def list_outreach_companies(
             "companies": [_row_to_company(dict(r)) for r in rows],
             "total": total,
             "stats": stats,
+            "statuses": list(OUTREACH_STATUSES),
         }
     finally:
         conn.close()

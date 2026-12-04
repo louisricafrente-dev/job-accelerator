@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <link rel="shortcut icon" href="/static/favicon.ico">
   <meta name="theme-color" content="#080c14">
-  <link rel="stylesheet" href="/static/style.css?v=20261204-bulacan-v5">
+  <link rel="stylesheet" href="/static/style.css?v=20261204-bulacan-v6">
   <link rel="stylesheet" href="/static/gmail-hub.css?v=20261122-perf-v4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -571,7 +571,9 @@
         <button type="button" id="btn-bulacan-add-company" class="bulacan-bar-btn" onclick="openAddCompanyModal()" hidden>+ Add company</button>
         <button type="button" id="btn-bulacan-harvest" class="bulacan-bar-btn bulacan-bar-btn-primary" onclick="triggerBulacanHarvest()" aria-pressed="false" hidden title="Run Near-Bulacan job scrape and local company harvest">Harvest</button>
       </div>
-    </section>    <div class="feed-summary-bar">
+    </section>
+    <div id="bulacan-status-summary" class="bulacan-status-summary" aria-label="Company outreach status" hidden></div>
+    <div class="feed-summary-bar">
       <div class="summary-left">
         <span id="search-count" class="summary-count">Loading opportunities...</span>
         <span class="summary-context" id="summary-context"></span>
@@ -1302,9 +1304,9 @@
   </div>
   <button type="button" id="back-to-top" class="back-to-top" onclick="scrollBackToTop()" aria-label="Back to top" title="Back to top" hidden>↑</button>
 
-  <script src="/static/app.js?v=20261204-bulacan-v5"></script>
+  <script src="/static/app.js?v=20261204-bulacan-v6"></script>
   <script src="/static/gmail-hub.js?v=20261122-perf-v4"></script>
-  <script src="/static/bulacan-outreach.js?v=20261204-bulacan-v5"></script>
+  <script src="/static/bulacan-outreach.js?v=20261204-bulacan-v6"></script>
 </body>
 </html>
 
