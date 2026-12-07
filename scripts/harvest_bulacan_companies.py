@@ -634,6 +634,7 @@ def crawl_company_careers_jobs(
     *,
     max_workers: int = 8,
     stop_event=None,
+    overall_timeout: float = 45.0,
 ) -> List[Any]:
     """Crawl local company websites/careers pages in parallel and return genuine open Job objects."""
     if not companies:
@@ -663,7 +664,7 @@ def crawl_company_careers_jobs(
         for url in urls:
             if stop_event is not None and stop_event.is_set():
                 return []
-            html = _fetch_html(url, timeout=5)
+            html = _fetch_html(url, timeout=4)
             if not html:
                 continue
             jobs = extract_careers_jobs_from_html(html, url, comp)
@@ -672,9 +673,11 @@ def crawl_company_careers_jobs(
         return []
 
     collected: List[Any] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    try:
         futures = [pool.submit(_crawl_one, pair) for pair in targets]
-        for fut in concurrent.futures.as_completed(futures):
+        done, _pending = concurrent.futures.wait(futures, timeout=overall_timeout)
+        for fut in done:
             if stop_event is not None and stop_event.is_set():
                 break
             try:
@@ -683,6 +686,8 @@ def crawl_company_careers_jobs(
                     collected.extend(jobs)
             except Exception:
                 continue
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return collected
 
 
