@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.bulacan_outreach import (
     classify_bulacan_tier,
     init_bulacan_outreach,
+    list_outreach_companies,
     sync_companies_from_jobs,
     upsert_outreach_company,
 )
@@ -169,6 +170,7 @@ def _run_worker(
     _DB_PATH = db_path
     from scripts.harvest_bulacan_companies import (
         SEED_COMPANIES,
+        crawl_company_careers_jobs,
         enrich_company_from_website,
         get_daily_matrix_queries,
         harvest_google_maps_bulacan,
@@ -377,6 +379,19 @@ def _run_worker(
                     errors.append(f"{conn.platform}: {exc}")
                 done_units += 1
                 _update_state(completed_units=done_units, jobs_fetched=len(collected), errors=errors[:10])
+
+            if not _STOP_EVENT.is_set():
+                _update_state(step="Scanning local company websites for direct careers posts...", detail="Checking /careers and /jobs pages of Bulacan companies")
+                try:
+                    co_rows = list_outreach_companies(db_path, limit=1000).get("companies") or []
+                    if not include_qc:
+                        co_rows = [c for c in co_rows if c.get("commute_tier") != "Quezon City"]
+                    direct_jobs = crawl_company_careers_jobs(co_rows, max_workers=8, stop_event=_STOP_EVENT)
+                    if direct_jobs:
+                        collected.extend(direct_jobs)
+                        _update_state(jobs_fetched=len(collected), detail=f"Found {len(direct_jobs)} direct company careers posts")
+                except Exception as exc:
+                    errors.append(f"Company Careers: {exc}")
 
             if collected and not _STOP_EVENT.is_set():
                 res_ins = insert_jobs(db_path, collected)

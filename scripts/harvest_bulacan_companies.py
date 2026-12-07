@@ -14,8 +14,11 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -470,6 +473,217 @@ def enrich_company_from_website(website: str) -> Tuple[str, str, str]:
         if found_email and found_careers and found_fb:
             break
     return found_email, found_careers, found_fb
+
+
+_JOB_TITLE_ROLE_RE = re.compile(
+    r"\b(?:developer|engineer|programmer|qa|tester|analyst|support|helpdesk|"
+    r"technician|administrator|sysadmin|devops|architect|designer|ui/ux|"
+    r"specialist|coordinator|assistant|associate|intern|trainee|encoder|"
+    r"operator|officer|manager|lead|consultant|staff|clerk|representative)\b",
+    re.I,
+)
+_BOILERPLATE_TITLE_RE = re.compile(
+    r"^(?:apply\s*now|view\s*all|learn\s*more|read\s*more|careers?|join\s*(?:our\s*team|us)|"
+    r"work\s*with\s*us|about\s*us|contact(?:\s*us)?|privacy(?:\s*policy)?|cookie(?:\s*policy)?|"
+    r"terms(?:\s*of\s*service)?|log\s*in|sign\s*in|blog|news|services?|portfolio|case\s*stud(?:y|ies)|"
+    r"home|see\s*all|explore|submit|send\s*resume|back\s*to\s*top)$",
+    re.I,
+)
+_JOB_LINK_HINT_RE = re.compile(
+    r"(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|myworkdayjobs\.com|"
+    r"breezy\.hr|bamboohr\.com|smartrecruiters\.com|zohorecruit|recruitee\.com|"
+    r"docs\.google\.com/forms|forms\.gle|typeform\.com|jotform\.com|"
+    r"/career|/job|/position|/opening|/apply|/vacancy|/opportunity)",
+    re.I,
+)
+_HIRING_PAGE_SIGNAL_RE = re.compile(
+    r"\b(?:open\s+positions?|we\s+are\s+hiring|we're\s+hiring|current\s+openings?|"
+    r"job\s+openings?|responsibilities|qualifications|requirements|job\s+description|"
+    r"apply\s+now|vacancies)\b",
+    re.I,
+)
+_BOARD_DOMAIN_RE = re.compile(
+    r"(?:jobstreet\.|indeed\.|linkedin\.|kalibrr\.|bossjob\.|talent\.com|"
+    r"foundit\.|philjobnet\.|onlinejobs\.ph|glassdoor\.)",
+    re.I,
+)
+
+
+def _clean_job_title_text(raw: str) -> str:
+    return re.sub(r"\s+", " ", str(raw or "")).strip(" \t\r\n|•·-–—")
+
+
+def _is_valid_job_title(title: str, min_len: int = 6, max_len: int = 100) -> bool:
+    if not title or len(title) < min_len or len(title) > max_len:
+        return False
+    if _BOILERPLATE_TITLE_RE.match(title):
+        return False
+    return bool(_JOB_TITLE_ROLE_RE.search(title))
+
+
+def extract_careers_jobs_from_html(
+    html: str,
+    page_url: str,
+    company: Dict[str, Any],
+    *,
+    max_per_company: int = 12,
+) -> List[Any]:
+    """Extract genuine open job postings from a company's careers/jobs HTML page."""
+    if not html or not company or not company.get("name"):
+        return []
+    from src.classifier import classify_experience_level, classify_role
+    from src.models import MANILA, Job
+
+    comp_name = str(company["name"]).strip()
+    comp_loc = str(company.get("location") or "Bulacan / North QC Corridor").strip()
+    today_manila = datetime.now(MANILA).strftime("%Y-%m-%d")
+
+    soup = BeautifulSoup(html, "html.parser")
+    results: List[Job] = []
+    seen_titles = set()
+
+    def _add_job(title: str, url: str, desc: str = "", date_posted: str = "") -> None:
+        clean_t = _clean_job_title_text(title)
+        key = clean_t.lower()
+        if not clean_t or key in seen_titles or len(results) >= max_per_company:
+            return
+        seen_titles.add(key)
+        full_desc = (desc or f"Direct careers posting from {comp_name} ({url}).").strip()
+        if len(full_desc) > 2000:
+            full_desc = full_desc[:1997] + "..."
+        results.append(
+            Job(
+                title=clean_t,
+                company=comp_name,
+                location=comp_loc,
+                platform="Company Careers",
+                tier=1,
+                job_url=url or page_url,
+                role_category=classify_role(clean_t, full_desc),
+                experience_level=classify_experience_level(clean_t, full_desc, platform="Company Careers"),
+                date_posted=date_posted or today_manila,
+                description=full_desc,
+                notes=f"Direct company careers page: {page_url}",
+            )
+        )
+
+    # Pass 1: JSON-LD JobPosting
+    for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+        raw_json = script.string or script.get_text() or ""
+        if not raw_json.strip():
+            continue
+        try:
+            payload = json.loads(raw_json)
+        except Exception:
+            continue
+        items: List[Dict[str, Any]] = []
+        if isinstance(payload, dict):
+            if isinstance(payload.get("@graph"), list):
+                items.extend([x for x in payload["@graph"] if isinstance(x, dict)])
+            else:
+                items.append(payload)
+        elif isinstance(payload, list):
+            items.extend([x for x in payload if isinstance(x, dict)])
+        for item in items:
+            raw_type = item.get("@type")
+            types = [raw_type] if isinstance(raw_type, str) else (raw_type if isinstance(raw_type, list) else [])
+            if not any(str(t).lower() == "jobposting" for t in types):
+                continue
+            title = _clean_job_title_text(str(item.get("title") or item.get("name") or ""))
+            if not title:
+                continue
+            job_url = str(item.get("url") or page_url).strip()
+            if job_url.startswith("/"):
+                job_url = urllib.parse.urljoin(page_url, job_url)
+            desc = str(item.get("description") or "").strip()
+            date_posted = str(item.get("datePosted") or "").strip()
+            _add_job(title, job_url, desc=desc, date_posted=date_posted)
+
+    # Pass 2: HTML job links & headings (strip nav/header/footer/scripts)
+    for tag in soup(["nav", "header", "footer", "script", "style", "noscript"]):
+        tag.decompose()
+    body_text = soup.get_text(" ", strip=True)
+    has_hiring_signal = bool(_HIRING_PAGE_SIGNAL_RE.search(body_text))
+
+    for a in soup.find_all("a", href=True):
+        if len(results) >= max_per_company:
+            break
+        href = str(a.get("href") or "").strip()
+        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            continue
+        title = _clean_job_title_text(a.get_text(" ", strip=True))
+        if not _is_valid_job_title(title, min_len=6, max_len=100):
+            continue
+        resolved = urllib.parse.urljoin(page_url, href)
+        if _JOB_LINK_HINT_RE.search(resolved) or has_hiring_signal:
+            _add_job(title, resolved)
+
+    if not results and has_hiring_signal:
+        for h in soup.find_all(["h2", "h3", "h4"]):
+            if len(results) >= max_per_company:
+                break
+            title = _clean_job_title_text(h.get_text(" ", strip=True))
+            if _is_valid_job_title(title, min_len=6, max_len=90):
+                _add_job(title, page_url)
+
+    return results
+
+
+def crawl_company_careers_jobs(
+    companies: List[Dict[str, Any]],
+    *,
+    max_workers: int = 8,
+    stop_event=None,
+) -> List[Any]:
+    """Crawl local company websites/careers pages in parallel and return genuine open Job objects."""
+    if not companies:
+        return []
+
+    def _candidate_urls(comp: Dict[str, Any]) -> List[str]:
+        urls: List[str] = []
+        careers_url = str(comp.get("careers_url") or "").strip()
+        website = str(comp.get("website") or "").strip()
+        if careers_url.startswith(("http://", "https://")) and not _BOARD_DOMAIN_RE.search(careers_url):
+            urls.append(careers_url)
+        if website.startswith(("http://", "https://")) and not _BOARD_DOMAIN_RE.search(website):
+            base = website.rstrip("/")
+            for suffix in ("/careers", "/jobs", "/hiring"):
+                u = f"{base}{suffix}"
+                if u not in urls:
+                    urls.append(u)
+        return urls[:3]
+
+    targets = [(c, _candidate_urls(c)) for c in companies]
+    targets = [(c, urls) for c, urls in targets if urls]
+    if not targets:
+        return []
+
+    def _crawl_one(pair: Tuple[Dict[str, Any], List[str]]) -> List[Any]:
+        comp, urls = pair
+        for url in urls:
+            if stop_event is not None and stop_event.is_set():
+                return []
+            html = _fetch_html(url, timeout=5)
+            if not html:
+                continue
+            jobs = extract_careers_jobs_from_html(html, url, comp)
+            if jobs:
+                return jobs
+        return []
+
+    collected: List[Any] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(_crawl_one, pair) for pair in targets]
+        for fut in concurrent.futures.as_completed(futures):
+            if stop_event is not None and stop_event.is_set():
+                break
+            try:
+                jobs = fut.result()
+                if jobs:
+                    collected.extend(jobs)
+            except Exception:
+                continue
+    return collected
 
 
 def harvest_osm_overpass(timeout: int = 20) -> List[Dict[str, str]]:

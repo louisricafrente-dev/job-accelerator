@@ -209,6 +209,57 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
             self.assertEqual(res_stop["status"], 200, res_stop)
             sync_bulacan.assert_called_with(self.db_path, "stop", remote_queue=False, include_qc=True)
 
+    def test_extract_careers_jobs_from_jsonld_and_html(self):
+        from scripts.harvest_bulacan_companies import extract_careers_jobs_from_html
+        from src.database import get_jobs, insert_jobs
+
+        company = {"name": "NexBridge Technologies Inc.", "location": "Malolos, Bulacan"}
+
+        jsonld_html = """
+        <html><head>
+          <script type="application/ld+json">
+          {"@context":"https://schema.org","@type":"JobPosting","title":"Junior Software Developer","url":"/careers/jr-dev","datePosted":"2026-12-06","description":"Build web apps."}
+          </script>
+        </head><body><h1>Careers</h1></body></html>
+        """
+        jobs_ld = extract_careers_jobs_from_html(jsonld_html, "https://nexbridgetech.com/careers/", company)
+        self.assertEqual(len(jobs_ld), 1)
+        self.assertEqual(jobs_ld[0].title, "Junior Software Developer")
+        self.assertEqual(jobs_ld[0].platform, "Company Careers")
+        self.assertEqual(jobs_ld[0].job_url, "https://nexbridgetech.com/careers/jr-dev")
+
+        html_page = """
+        <html><body>
+          <nav><a href="/about">About Us</a><a href="/careers">Careers</a></nav>
+          <main>
+            <h1>Open Positions</h1>
+            <a href="/careers/android-dev">Android Developer</a>
+            <a href="/careers/qa-engineer">QA Test Engineer</a>
+            <a href="/contact">Apply Now</a>
+          </main>
+        </body></html>
+        """
+        jobs_html = extract_careers_jobs_from_html(html_page, "https://nexbridgetech.com/careers/", company)
+        titles = [j.title for j in jobs_html]
+        self.assertEqual(titles, ["Android Developer", "QA Test Engineer"])
+
+        non_hiring_html = """
+        <html><body>
+          <h1>Self-Image Photo Studio</h1>
+          <p>Book your graduation and family portrait session today.</p>
+          <a href="/packages">View Packages</a>
+          <a href="/contact">Contact Us</a>
+        </body></html>
+        """
+        self.assertEqual(
+            extract_careers_jobs_from_html(non_hiring_html, "https://selfshootstudiobalagtas.com/", {"name": "Self-Image", "location": "Balagtas, Bulacan"}),
+            [],
+        )
+
+        insert_jobs(self.db_path, jobs_html)
+        listed = get_jobs(self.db_path, status="new", bulacan_mode=True, limit=50)
+        self.assertTrue(any(j["platform"] == "Company Careers" and j["title"] == "Android Developer" for j in listed))
+
 
 if __name__ == "__main__":
     unittest.main()
