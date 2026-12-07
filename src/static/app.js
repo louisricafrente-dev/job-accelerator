@@ -1178,8 +1178,6 @@ function syncFilterControlsUI() {
     bCoBtn.setAttribute('aria-pressed', String(bulacanSubView === 'companies'));
   }
   if (bAddBtn) bAddBtn.hidden = !(bulacanMode && bulacanSubView === 'companies');
-  const bHarvestBtn = document.getElementById('btn-bulacan-harvest');
-  if (bHarvestBtn) bHarvestBtn.hidden = !bulacanMode;
   const companiesView = Boolean(bulacanMode && bulacanSubView === 'companies');
   document.body.classList.toggle('is-bulacan-companies', companiesView);
   const filterStrip = document.getElementById('filter-strip');
@@ -3708,6 +3706,7 @@ async function triggerSync(action = 'restart') {
       await res.json();
       showToast('⏸️ Scraper paused.');
       await fetchSyncTelemetry();
+      if (typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
     } catch (err) {
       showToast(`Could not pause: ${err.message}`);
     }
@@ -3727,6 +3726,7 @@ async function triggerSync(action = 'restart') {
       showToast('⏹️ Scraper stopped.');
       stopSyncIndicator();
       await fetchSyncTelemetry();
+      if (typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
     } catch (err) {
       showToast(`Could not stop: ${err.message}`);
     }
@@ -3787,6 +3787,7 @@ async function triggerSync(action = 'restart') {
         ++telemetryDataGeneration;
         telemetryRequest = null;
         startSyncPoller();
+        if (typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
         await fetchSyncTelemetry();
         showToast(action === 'restart'
           ? 'Restart saved. Workers will follow the new cycle when they connect.'
@@ -3796,11 +3797,13 @@ async function triggerSync(action = 'restart') {
       if (data.local_request && ['queued', 'running'].includes(data.local_request.status)) {
         showToast('Sync accepted by the local worker on this PC. Keep the PC awake while it runs.');
         startSyncPoller();
+        if (typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
         return;
       }
       if (data.cloud_run && ['queued', 'running', 'waiting'].includes(data.cloud_run.status)) {
         showToast('Cloud sync accepted. You can close this tab or laptop.');
         startSyncPoller();
+        if (typeof pollBulacanHarvestStatus === 'function') pollBulacanHarvestStatus();
         return;
       }
       if (data.progress) {

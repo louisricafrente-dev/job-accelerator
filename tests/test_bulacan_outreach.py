@@ -168,6 +168,47 @@ class TestBulacanModeAndOutreach(unittest.TestCase):
         self.assertNotEqual(b1, b2)
         self.assertNotEqual(b2, b3)
 
+    def test_sync_bulacan_with_main_lifecycle(self):
+        from src import bulacan_runner
+
+        res = bulacan_runner.sync_bulacan_with_main(self.db_path, "restart", remote_queue=True)
+        self.assertTrue(res["queued"])
+        self.assertEqual(bulacan_runner.get_bulacan_scrape_status(self.db_path)["state"], "queued")
+
+        res_resume = bulacan_runner.sync_bulacan_with_main(self.db_path, "resume", remote_queue=True)
+        self.assertTrue(res_resume["skipped"])
+        self.assertEqual(res_resume["reason"], "already_active")
+
+        res_stop = bulacan_runner.sync_bulacan_with_main(self.db_path, "stop", remote_queue=True)
+        self.assertTrue(res_stop["queued"])
+        self.assertEqual(bulacan_runner.get_bulacan_scrape_status(self.db_path)["state"], "stopping")
+
+        res_stop_idle = bulacan_runner.sync_bulacan_with_main(self.db_path, "stop", remote_queue=True)
+        self.assertTrue(res_stop_idle["skipped"])
+        self.assertEqual(res_stop_idle["reason"], "not_active")
+
+    def test_api_sync_triggers_bulacan_alongside_main_sync(self):
+        import json
+        from unittest import mock
+        from src import bulacan_runner, server
+        from src.auth import create_session_token
+        from tests.test_regressions import wsgi_request
+
+        app = server.create_app(db_path=self.db_path)
+        cookie = "job_accel_session=" + create_session_token("admin", "review")
+
+        with mock.patch("src.aggregator.Aggregator.start_background_sync", return_value=True), \
+             mock.patch("src.local_worker.stop_local_sync", return_value={"status": "stopped"}), \
+             mock.patch("src.cloud_sync.stop_run"), \
+             mock.patch("src.bulacan_runner.sync_bulacan_with_main") as sync_bulacan:
+            res = wsgi_request(app, "POST", "/api/sync", {"action": "restart", "background": True}, cookie=cookie)
+            self.assertEqual(res["status"], 200, res)
+            sync_bulacan.assert_called_with(self.db_path, "restart", remote_queue=False, include_qc=True)
+
+            res_stop = wsgi_request(app, "POST", "/api/sync", {"action": "stop"}, cookie=cookie)
+            self.assertEqual(res_stop["status"], 200, res_stop)
+            sync_bulacan.assert_called_with(self.db_path, "stop", remote_queue=False, include_qc=True)
+
 
 if __name__ == "__main__":
     unittest.main()

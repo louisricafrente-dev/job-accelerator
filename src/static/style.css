@@ -6230,7 +6230,7 @@ body.guest-mode .guest-demo-banner { display: block; }
 .bulacan-company-filters[hidden],
 #bulacan-company-filters[hidden],
 #btn-bulacan-add-company[hidden],
-#btn-bulacan-harvest[hidden],
+#bulacan-harvest-status[hidden],
 #filter-strip[hidden] {
   display: none !important;
 }
@@ -6356,16 +6356,22 @@ body.is-bulacan-companies #btn-summary-clear-filters {
   border-color: var(--accent-cyan-border);
   color: var(--accent-cyan);
 }
-.bulacan-bar-btn-primary {
-  background: var(--accent-emerald-bg);
-  border-color: var(--accent-emerald-border);
-  color: var(--accent-emerald-bright);
+.bulacan-harvest-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.7);
+  color: var(--text-secondary);
 }
-.bulacan-bar-btn-primary:hover { background: rgba(16, 185, 129, 0.2); color: var(--accent-emerald-bright); }
-.bulacan-bar-btn.is-busy {
-  background: var(--accent-amber-bg);
-  border-color: var(--accent-amber-border);
-  color: var(--accent-amber-bright);
+.bulacan-harvest-status.is-busy {
+  border-color: var(--accent-emerald-border);
+  background: var(--accent-emerald-bg);
+  color: var(--accent-emerald-bright);
 }
 
 /* Company cards */

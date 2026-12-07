@@ -464,3 +464,47 @@ def maybe_run_daily_bulacan_matrix(db_path: str, force: bool = False) -> Dict[st
     set_user_setting(db_path, "bulacan_daily_matrix_day", today)
     res = start_bulacan_scrape(db_path, mode="all", include_osm=False, include_qc=True, days=14)
     return {"skipped": not res.get("started"), "day": today, "status": res.get("status")}
+
+
+def sync_bulacan_with_main(
+    db_path: str,
+    action: str,
+    *,
+    remote_queue: bool = False,
+    include_qc: bool = True,
+    days: int = 14,
+) -> Dict[str, Any]:
+    """Keep Bulacan Mode scraping/harvesting in sync with the main /api/sync controls."""
+    action = str(action or "").strip().lower()
+    if action in {"pause", "stop"}:
+        if remote_queue:
+            st = get_bulacan_scrape_status(db_path)
+            if not (st.get("running") or st.get("state") in {"running", "queued"}):
+                return {"skipped": True, "reason": "not_active"}
+            return queue_bulacan_scrape(db_path, "stop")
+        return stop_bulacan_scrape()
+
+    if action in {"fresh", "restart", "resume"}:
+        st = get_bulacan_scrape_status(db_path)
+        if action == "resume" and (st.get("running") or st.get("state") in {"running", "queued"}):
+            return {"skipped": True, "reason": "already_active"}
+        if remote_queue:
+            return queue_bulacan_scrape(
+                db_path,
+                "start",
+                mode="all",
+                include_osm=False,
+                include_qc=include_qc,
+                days=days,
+            )
+        if "unittest" in sys.modules:
+            return {"skipped": True, "reason": "unittest"}
+        return start_bulacan_scrape(
+            db_path,
+            mode="all",
+            include_osm=False,
+            include_qc=include_qc,
+            days=days,
+        )
+
+    return {"skipped": True, "reason": "unknown_action"}

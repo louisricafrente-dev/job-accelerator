@@ -1,5 +1,5 @@
 /* Centralized Bulacan Mode: renders Direct Companies inside #job-feed using native .job-card UI
-   and drives the dedicated #btn-bulacan-harvest button. */
+   and polls unified Bulacan harvest status alongside the main scraper controls. */
 (function () {
   let outreachCompanies = [];
   let activeDraftCompanyId = null;
@@ -122,7 +122,7 @@
       feed.innerHTML = `
         <div class="state-empty enhanced-empty-state">
           <h3 class="empty-state-title">No companies match</h3>
-          <p class="empty-state-subtitle">Clear the search or filter, turn on + Full QC, or click Harvest to discover local businesses.</p>
+          <p class="empty-state-subtitle">Clear the search or filter, turn on + Full QC, or click Restart/Resume in the top scraper bar to discover local businesses.</p>
         </div>`;
       return;
     }
@@ -209,18 +209,29 @@
     }
   }
 
-  function renderBulacanHarvestButton(st) {
-    const btn = document.getElementById('btn-bulacan-harvest');
-    if (!btn || !st) return;
+  function renderBulacanHarvestStatus(st) {
+    const el = document.getElementById('bulacan-harvest-status');
+    if (!el || !st) return;
     const state = st.state || 'idle';
-    const busy = Boolean(st.running) || state === 'queued' || state === 'stopping';
-    btn.classList.toggle('is-busy', busy);
-    btn.setAttribute('aria-pressed', String(busy));
-    if (st.running) btn.textContent = `Stop (${Math.max(0, Math.min(100, Number(st.pct || 0)))}%)`;
-    else if (state === 'queued') btn.textContent = 'Queued...';
-    else if (state === 'stopping') btn.textContent = 'Stopping...';
-    else btn.textContent = 'Harvest';
-    btn.title = st.step ? `${st.step} - ${st.jobs_added || 0} jobs, ${st.emails_crawled || 0} emails` : 'Run Near-Bulacan job scrape and local company harvest';
+    if (st.running) {
+      const pct = Math.max(0, Math.min(100, Number(st.pct || 0)));
+      el.hidden = false;
+      el.textContent = `Bulacan sync ${pct}%`;
+      el.classList.add('is-busy');
+    } else if (state === 'queued') {
+      el.hidden = false;
+      el.textContent = 'Bulacan sync queued...';
+      el.classList.add('is-busy');
+    } else if (state === 'stopping') {
+      el.hidden = false;
+      el.textContent = 'Stopping Bulacan sync...';
+      el.classList.add('is-busy');
+    } else {
+      el.hidden = true;
+      el.textContent = '';
+      el.classList.remove('is-busy');
+    }
+    el.title = st.step ? `${st.step} - ${st.jobs_added || 0} jobs, ${st.emails_crawled || 0} emails` : '';
   }
   async function pollBulacanHarvestStatus() {
     clearTimeout(bulacanPollTimer);
@@ -228,7 +239,7 @@
       const resp = await fetch('/api/outreach/bulacan-scrape/status', { headers: authHeaders() });
       if (!resp.ok) return;
       const st = await resp.json();
-      renderBulacanHarvestButton(st);
+      renderBulacanHarvestStatus(st);
       const busy = Boolean(st.running) || st.state === 'queued' || st.state === 'stopping';
       if (busy) {
         wasBulacanRunning = true;
@@ -240,27 +251,6 @@
         if (typeof loadJobs === 'function') loadJobs({ bypassCache: true });
       }
     } catch (_) {}
-  }
-
-  async function triggerBulacanHarvest() {
-    const btn = document.getElementById('btn-bulacan-harvest');
-    const stopping = btn && btn.classList.contains('is-busy');
-    const url = stopping ? '/api/outreach/bulacan-scrape/stop' : '/api/outreach/bulacan-scrape/start';
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ mode: 'all', include_osm: false, include_qc: Boolean(window.bulacanIncludeQC), days: 14 }),
-    });
-    if (!resp.ok) {
-      notify('Could not update Bulacan harvest (admin login required).', 'error');
-      return;
-    }
-    const data = await resp.json();
-    renderBulacanHarvestButton(data.status || data);
-    if (stopping) notify('Stopping Bulacan harvest...', 'info');
-    else notify(data.queued ? 'Bulacan harvest queued for the Local Worker on your PC.' : 'Bulacan harvest started.', 'info');
-    wasBulacanRunning = true;
-    pollBulacanHarvestStatus();
   }
   function openAddCompanyModal() {
     const modal = document.getElementById('bulacan-add-modal');
@@ -378,7 +368,6 @@
 
   window.loadBulacanCompaniesIntoFeed = loadBulacanCompaniesIntoFeed;
   window.setBulacanCompanyFilter = setBulacanCompanyFilter;
-  window.triggerBulacanHarvest = triggerBulacanHarvest;
   window.pollBulacanHarvestStatus = pollBulacanHarvestStatus;
   window.openAddCompanyModal = openAddCompanyModal;
   window.closeAddCompanyModal = closeAddCompanyModal;

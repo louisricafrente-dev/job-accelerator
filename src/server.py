@@ -1215,11 +1215,25 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         if not isinstance(action, str) or action not in {"fresh", "restart", "resume", "pause", "stop"}:
             bottle.abort(400, "action must be fresh, restart, resume, pause, or stop")
 
+        def _sync_bulacan_alongside(sync_action: str) -> None:
+            if is_cron:
+                return
+            try:
+                from src.bulacan_runner import sync_bulacan_with_main
+                sync_bulacan_with_main(
+                    db_path,
+                    sync_action,
+                    remote_queue=bool(os.environ.get("VERCEL") or database_execution()),
+                    include_qc=True,
+                )
+            except Exception:
+                logging.warning("Unified Bulacan sync hook failed; continuing main sync")
 
         if database_execution() and action in {"pause", "stop"}:
             from src.execution_inbox import cancel
             terminal = "paused" if action == "pause" else "stopped"
             cancel(db_path, status=terminal)
+            _sync_bulacan_alongside(action)
             return {"status": terminal, "is_syncing": False}
 
         if action == "pause":
@@ -1227,6 +1241,7 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             from src.cloud_sync import pause_run
             pause_run(db_path)
             res = pause_local_sync(db_path)
+            _sync_bulacan_alongside(action)
             bottle.response.content_type = "application/json"
             return json.dumps(res)
 
@@ -1235,6 +1250,7 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             from src.cloud_sync import stop_run
             stop_run(db_path)
             res = stop_local_sync(db_path)
+            _sync_bulacan_alongside(action)
             bottle.response.content_type = "application/json"
             return json.dumps(res)
 
@@ -1252,10 +1268,12 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
         if database_execution():
             from src.execution_dispatch import start
             try:
-                return start(db_path, queries=keywords or None, resume=action == "resume", restart=action == "restart")
+                res = start(db_path, queries=keywords or None, resume=action == "resume", restart=action == "restart")
             except Exception:
                 bottle.response.status = 503
                 return {"status": "error", "error": "Worker dispatch unavailable; retry Sync to recover the saved command"}
+            _sync_bulacan_alongside(action)
+            return res
 
         is_resume = action == "resume"
         if os.environ.get("VERCEL"):
@@ -1288,16 +1306,20 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
                     is_resume = action == "resume"
                     local = request_local_sync(db_path, queries=keywords if keywords else None, resume=is_resume, restart=is_restart)
                     if local:
+                        _sync_bulacan_alongside(action)
                         return local
 
                 cancel_queued_local_sync(db_path)
-                return start_run(db_path, queries=keywords if keywords else None, resume=is_resume)
+                res = start_run(db_path, queries=keywords if keywords else None, resume=is_resume)
+                _sync_bulacan_alongside(action)
+                return res
             except Exception as exc:
                 bottle.response.status = 503
                 return {"status": "error", "error": str(exc)}
 
         if is_background and not os.environ.get("VERCEL"):
             started = aggregator.start_background_sync(queries=keywords if keywords else None, force=force)
+            _sync_bulacan_alongside(action)
             bottle.response.content_type = "application/json"
             return json.dumps({
                 "status": "started" if started else "already_syncing",
@@ -1306,6 +1328,7 @@ def create_app(db_path: str = "data/jobs.db", guest_access_enabled: bool = True)
             })
 
         stats = aggregator.run_sync(queries=keywords if keywords else None, force=force, budget_seconds=150 if os.environ.get("VERCEL") else None, resume=action == "resume", restart=action in {"fresh", "restart"})
+        _sync_bulacan_alongside(action)
         bottle.response.content_type = "application/json"
         return json.dumps(stats)
 
