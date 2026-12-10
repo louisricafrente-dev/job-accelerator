@@ -263,6 +263,22 @@ def _evict_pooled_turso_client(client: Any) -> None:
             if pooled is client:
                 _TURSO_CLIENT_POOL.pop(key, None)
 
+class _DaemonTursoThread(threading.Thread):
+    def __init__(self, *args, **kwargs):
+        kwargs["daemon"] = True
+        super().__init__(*args, **kwargs)
+
+def _create_pooled_turso_client(url: str, token: str):
+    sync_mod = getattr(libsql_client, "sync", None)
+    orig_thread = getattr(getattr(sync_mod, "threading", None), "Thread", None)
+    if orig_thread is not None:
+        sync_mod.threading.Thread = _DaemonTursoThread
+        try:
+            return libsql_client.create_client_sync(url, auth_token=token)
+        finally:
+            sync_mod.threading.Thread = orig_thread
+    return libsql_client.create_client_sync(url, auth_token=token)
+
 def close_pooled_turso_clients() -> None:
     with _TURSO_POOL_LOCK:
         clients = list(_TURSO_CLIENT_POOL.values())
@@ -315,7 +331,7 @@ def get_db_connection(db_path: str = "data/jobs.db", timeout: float = 25.0):
         with _TURSO_POOL_LOCK:
             client = _TURSO_CLIENT_POOL.get(pool_key)
             if client is None or getattr(client, "closed", False):
-                client = libsql_client.create_client_sync(url, auth_token=token)
+                client = _create_pooled_turso_client(url, token)
                 _TURSO_CLIENT_POOL[pool_key] = client
         return TursoConnection(client, close_client=False)
     conn = sqlite3.connect(db_path, timeout=timeout)

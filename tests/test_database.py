@@ -813,6 +813,22 @@ class TestDatabase(unittest.TestCase):
         c2.close.assert_called_once()
         self.assertEqual(database._TURSO_CLIENT_POOL, {})
 
+    def test_create_pooled_turso_client_uses_daemon_thread_and_restores(self):
+        import threading
+        from unittest.mock import patch
+        from src import database
+        orig = threading.Thread
+        seen = {}
+        def fake_create(url, auth_token=None):
+            t = database.libsql_client.sync.threading.Thread(target=lambda: None)
+            seen["daemon"] = t.daemon
+            return "client"
+        with patch.object(database.libsql_client, "create_client_sync", side_effect=fake_create):
+            res = database._create_pooled_turso_client("https://x", "tok")
+        self.assertEqual(res, "client")
+        self.assertTrue(seen["daemon"])
+        self.assertIs(database.libsql_client.sync.threading.Thread, orig)
+
 if __name__ == "__main__":
     unittest.main()
 
