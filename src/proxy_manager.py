@@ -11,7 +11,7 @@ import os
 import hashlib
 import random
 import time
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import urllib.request
 import urllib.parse
 import json
@@ -100,6 +100,9 @@ def parse_proxy_list(text: str) -> List[str]:
     return proxies
 
 
+_PROXY_SETTINGS_CACHE: Dict[str, Tuple[str, str]] = {}
+
+
 def get_proxy_settings(db_path: Optional[str] = None) -> Dict[str, Any]:
     """Read proxy list and mode from database settings, env vars, or defaults."""
     raw_list = ""
@@ -110,8 +113,10 @@ def get_proxy_settings(db_path: Optional[str] = None) -> Dict[str, Any]:
             from src.database import get_user_setting
             raw_list = get_user_setting(db_path, "proxy_list", "")
             mode = get_user_setting(db_path, "proxy_mode", "hybrid")
+            _PROXY_SETTINGS_CACHE[db_path] = (raw_list, mode)
         except Exception:
-            pass
+            if db_path in _PROXY_SETTINGS_CACHE:
+                raw_list, mode = _PROXY_SETTINGS_CACHE[db_path]
 
     if not raw_list:
         env_proxy = os.environ.get("PROXY_URL") or os.environ.get("PROXY_LIST") or os.environ.get("SCRAPER_PROXY_LIST")

@@ -45,6 +45,15 @@ def has_unfinished(db_path, *, include_deferred_feeds=True):
                     sync_day = datetime.fromtimestamp(ts_val, ZoneInfo("Asia/Manila")).date().isoformat()
                     if sync_day != day():
                         return False
+                try:
+                    sbp = json.loads(get_user_setting(db_path, "sync_batch_progress", "{}") or "{}")
+                    cycle_started = float(sbp.get("cycle_started_at") or 0)
+                    if cycle_started > 0:
+                        cycle_day = datetime.fromtimestamp(cycle_started, ZoneInfo("Asia/Manila")).date().isoformat()
+                        if cycle_day != day():
+                            return False
+                except Exception:
+                    pass
             if not include_deferred_feeds and "total_searches" in progress:
                 return bool(progress.get("has_more") or progress.get("completed_searches", 0) < progress["total_searches"])
             return bool(progress.get("has_more") or progress.get("unfinished"))

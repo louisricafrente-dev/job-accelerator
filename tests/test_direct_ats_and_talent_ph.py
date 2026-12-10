@@ -933,3 +933,44 @@ class DirectATSAndTalentPHTests(TestCase):
         self.assertEqual([j.job_url for j in l_jobs], ["https://larajobs.com/job/3950"])
         self.assertEqual(l_jobs[0].company, "Hospitable")
         self.assertEqual(l_jobs[0].salary, "$90,000 - $120,000")
+
+    def test_larajobs_html_fallback_when_feed_returns_404(self):
+        html = """
+        <html><body>
+          <a href="/jobs/acme-laravel-dev-999">Junior Laravel Developer | Acme PH · Full-time | Remote | $60k | 2d</a>
+        </body></html>
+        """
+        lj = LaraJobsConnector()
+        def fake_get(url, **kwargs):
+            if url.endswith("/feed"):
+                return MagicMock(status_code=404, content=b"")
+            return MagicMock(status_code=200, text=html)
+        with patch.object(lj, "get_url", side_effect=fake_get):
+            jobs = lj.fetch()
+        self.assertEqual(lj.last_error, "")
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].job_url, "https://larajobs.com/jobs/acme-laravel-dev-999")
+
+    def test_jobgether_real_offer_html_passes_challenge_and_tolerates_partial_errors(self):
+        from src.connectors.ph_jobs import JobgetherPHConnector
+        JobgetherPHConnector._cached_jobs = None
+        JobgetherPHConnector._last_fetch = 0
+        oid_hex = format(int(time.time()), "08x") + "0" * 16
+        html = f"""
+        <html><head><script src="/cdn-cgi/challenge-platform/h/g/scripts/jsd/main.js"></script></head>
+        <body><div class="shadow"><a href="/offer/{oid_hex}-junior-dev" title="Junior Software Developer">Junior Software Developer</a></div></body></html>
+        """
+        jg = JobgetherPHConnector()
+        jg.check_challenge(html)
+        def fake_get(url, **kwargs):
+            if "keyword=" in url:
+                raise RuntimeError("HTTP 503")
+            return MagicMock(status_code=200, text=html)
+        with patch.object(jg, "URLS", ["https://jobgether.com/remote-jobs/philippines", "https://jobgether.com/search-offers?keyword=dev"]), \
+                patch.object(jg, "get_url", side_effect=fake_get):
+            jobs = jg.fetch()
+        self.assertEqual(jg.last_error, "")
+        self.assertIn("Coverage limited", jg.coverage_warning)
+        self.assertEqual(len(jobs), 1)
+        JobgetherPHConnector._cached_jobs = None
+        JobgetherPHConnector._last_fetch = 0

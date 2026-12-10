@@ -57,6 +57,13 @@ def run():
     requested_at = datetime.fromtimestamp(previous.get("requested_at", 0), MANILA)
     previous_status = inbox.public(previous).get("status")
     same_day = requested_at.date().isoformat() == day()
+    try:
+        sbp = json.loads(get_user_setting(db_path, "sync_batch_progress", "{}") or "{}")
+        cycle_started = float(sbp.get("cycle_started_at") or 0)
+        if cycle_started > 0 and datetime.fromtimestamp(cycle_started, MANILA).date().isoformat() != day():
+            same_day = False
+    except Exception:
+        pass
     unfinished = same_day and previous_status in {"partial", "error"} and has_unfinished(db_path)
     evening_refresh = datetime.now(MANILA).hour >= 21 and requested_at.hour < 21
     if (not force and same_day and previous.get("automatic") and not unfinished

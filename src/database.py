@@ -1,3 +1,4 @@
+import atexit
 import io
 import csv
 import json
@@ -261,6 +262,18 @@ def _evict_pooled_turso_client(client: Any) -> None:
         for key, pooled in list(_TURSO_CLIENT_POOL.items()):
             if pooled is client:
                 _TURSO_CLIENT_POOL.pop(key, None)
+
+def close_pooled_turso_clients() -> None:
+    with _TURSO_POOL_LOCK:
+        clients = list(_TURSO_CLIENT_POOL.values())
+        _TURSO_CLIENT_POOL.clear()
+    for client in clients:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+atexit.register(close_pooled_turso_clients)
 
 def get_turso_url() -> str:
     url = os.environ.get("TURSO_DATABASE_URL", "").strip()

@@ -233,9 +233,15 @@ class JobStreetConnector(BaseConnector):
     platform = "JobStreet"
     tier = 1
     is_feed = False
-    revision = 6
+    revision = 7
     query_group_size = 5
     MAX_PAGES = 3
+    query_delay_seconds = (3.0, 5.0)
+    SEARCH_HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-PH,en-US;q=0.9,en;q=0.8",
+        "Referer": "https://ph.jobstreet.com/jobs?sortmode=ListedDate",
+    }
 
     def _parse_items(self, items):
         jobs = []
@@ -320,7 +326,7 @@ class JobStreetConnector(BaseConnector):
                     "daterange": self.window_days,
                 })
                 url = f"https://ph.jobstreet.com/api/jobsearch/v5/search?{params}"
-                resp = self.get_url(url, impersonate="chrome120", timeout=12)
+                resp = self.get_url(url, impersonate="chrome131", headers=self.SEARCH_HEADERS, timeout=12)
                 if resp.status_code == 200:
                     payload = json.loads(resp.text)
                     if not isinstance(payload.get("data"), list):
@@ -356,10 +362,27 @@ class JobStreetConnector(BaseConnector):
 
 class JobStreetCatalogConnector(JobStreetConnector):
     is_feed = True
-    revision = 8
+    revision = 9
     checkpointed_feed = True
     PAGE_SIZE = 100
     search_query = ""
+
+    def _fetch_ssr_page(self, page: int):
+        ssr_url = f"https://ph.jobstreet.com/jobs?sortmode=ListedDate&page={page}"
+        if self.search_query:
+            ssr_url += "&" + urllib.parse.urlencode({"keywords": self.search_query})
+        resp = self.get_url(
+            ssr_url,
+            impersonate="chrome131",
+            headers={"Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-PH,en-US;q=0.9,en;q=0.8"},
+            timeout=15,
+        )
+        m = re.search(r"window\.SEEK_REDUX_DATA\s*=\s*(\{.*?\});\s*</script>", resp.text, re.S)
+        if not m:
+            raise RuntimeError("JobStreet SSR page missing SEEK_REDUX_DATA")
+        data = json.loads(m.group(1))
+        res = data.get("results", {}).get("results", {})
+        return {"data": res.get("jobs") or [], "totalCount": res.get("totalCount", 0)}
 
     def fetch(self, query="", location="philippines"):
         self.last_fetch_mode = "catalogue"
@@ -382,10 +405,15 @@ class JobStreetCatalogConnector(JobStreetConnector):
         try:
             params = urllib.parse.urlencode({"siteKey": "PH-Main", "keywords": self.search_query, "page": page,
                                              "pageSize": self.PAGE_SIZE, "sortmode": "ListedDate", "daterange": state["days"]})
-            response = self.get_url(f"https://ph.jobstreet.com/api/jobsearch/v5/search?{params}", impersonate="chrome120", timeout=12)
-            if response.status_code != 200:
-                raise RuntimeError(f"JobStreet HTTP {response.status_code}")
-            payload = json.loads(response.text)
+            try:
+                response = self.get_url(f"https://ph.jobstreet.com/api/jobsearch/v5/search?{params}", impersonate="chrome131", headers=self.SEARCH_HEADERS, timeout=12)
+                if response.status_code != 200:
+                    raise RuntimeError(f"JobStreet HTTP {response.status_code}")
+                payload = json.loads(response.text)
+            except Exception as api_exc:
+                if "403" not in str(api_exc):
+                    raise
+                payload = self._fetch_ssr_page(page)
             items, total = payload.get("data"), payload.get("totalCount")
             if not isinstance(items, list) or type(total) is not int or total < 0:
                 raise RuntimeError("Invalid JobStreet catalogue response")
@@ -413,7 +441,7 @@ class JobStreetCatalogConnector(JobStreetConnector):
 class OnlineJobsConnector(BaseConnector):
     platform = "OnlineJobs.ph"
     tier = 1
-    revision = 2
+    revision = 3
     checkpointed_query = True
 
     def fetch(self, query: str = "developer", location: str = "philippines") -> List[Job]:
@@ -421,6 +449,7 @@ class OnlineJobsConnector(BaseConnector):
         self.last_error = ""
         jobs = []
         state = self.page_state(query)
+        window_start = state.get("window_start")
         offset = state.get("offset", 0)
         if not offset:
             state.pop("last_date", None)
@@ -428,23 +457,39 @@ class OnlineJobsConnector(BaseConnector):
         try:
             params = urllib.parse.urlencode({"jobkeyword": query.strip(), "fullTime": "on",
                                              "partTime": "on", "freelance": "on"})
-            path = f"/jobseekers/jobsearch/{offset}" if offset else "/jobseekers/jobsearch"
-            with self.open_url(urllib.request.Request(f"https://www.onlinejobs.ph{path}?{params}", headers=HEADERS), timeout=12) as resp:
-                soup = BeautifulSoup(resp.read().decode("utf-8"), "html.parser")
-            cards = soup.select(".jobpost-cat-box")
-            if not cards and not soup.select("form[action*='jobsearch'], input[name='jobkeyword']"):
-                raise RuntimeError("OnlineJobs returned an unrecognized search page")
-            links, dates = [], []
-            for card in cards:
-                a = card.find("a", href=lambda href: href and "/jobseekers/job/" in href)
-                links.append(urllib.parse.urljoin("https://www.onlinejobs.ph", a["href"]) if a else "")
-                date = card.select_one("p.fs-13")
-                dates.append(date.get("data-temp") or date.get_text(strip=True).replace("Posted on ", "") if date else "")
-            next_offset = offset + len(cards)
-            has_next = any(f"/jobsearch/{next_offset}?" in a.get("href", "") or
-                           a.get("href", "").rstrip("/").endswith(f"/jobsearch/{next_offset}")
-                           for a in soup.select("a[href]"))
-            self.finish_page(state, links, dates, has_next, ordered=True)
+            for attempt in range(2):
+                path = f"/jobseekers/jobsearch/{offset}" if offset else "/jobseekers/jobsearch"
+                with self.open_url(urllib.request.Request(f"https://www.onlinejobs.ph{path}?{params}", headers=HEADERS), timeout=12) as resp:
+                    soup = BeautifulSoup(resp.read().decode("utf-8"), "html.parser")
+                cards = soup.select(".jobpost-cat-box")
+                if not cards and not soup.select("form[action*='jobsearch'], input[name='jobkeyword']"):
+                    raise RuntimeError("OnlineJobs returned an unrecognized search page")
+                links, dates = [], []
+                for card in cards:
+                    a = card.find("a", href=lambda href: href and "/jobseekers/job/" in href)
+                    links.append(urllib.parse.urljoin("https://www.onlinejobs.ph", a["href"]) if a else "")
+                    date = card.select_one("p.fs-13")
+                    dates.append(date.get("data-temp") or date.get_text(strip=True).replace("Posted on ", "") if date else "")
+                next_offset = offset + len(cards)
+                has_next = any(f"/jobsearch/{next_offset}?" in a.get("href", "") or
+                               a.get("href", "").rstrip("/").endswith(f"/jobsearch/{next_offset}")
+                               for a in soup.select("a[href]"))
+                try:
+                    self.finish_page(state, links, dates, has_next, ordered=True)
+                    break
+                except ValueError as exc:
+                    msg = str(exc).lower()
+                    if offset > 0 and attempt == 0 and ("order changed" in msg or "repeated a page" in msg):
+                        offset = 0
+                        state.clear()
+                        state.update({"window_start": window_start, "query": query, "offset": 0})
+                        self.next_query_state = state
+                        continue
+                    if offset == 0 and "order changed" in msg:
+                        self.finish_page(state, links, dates, has_next, ordered=False)
+                        self.coverage_warning = "OnlineJobs.ph page order shifted; scanned without strict date-order cutoff"
+                        break
+                    raise
             state["offset"] = next_offset if self.has_more else 0
             if not self.has_more:
                 state.pop("last_date", None)
@@ -849,7 +894,7 @@ class JobgetherPHConnector(NewPlatformConnectorMixin, BaseConnector):
     platform = "Jobgether"
     tier = 1
     is_feed = True
-    revision = 2
+    revision = 3
     min_window_days = 3
     URLS = [
         "https://jobgether.com/remote-jobs/philippines",
@@ -883,11 +928,15 @@ class JobgetherPHConnector(NewPlatformConnectorMixin, BaseConnector):
         ):
             all_jobs: List[Job] = []
             seen_urls = set()
+            successful_pages = 0
+            warnings: List[str] = []
             for page_url in self.URLS:
                 try:
                     resp = self.get_url(page_url, impersonate="chrome120", timeout=15)
                     if resp.status_code != 200:
+                        warnings.append(f"HTTP {resp.status_code}")
                         continue
+                    successful_pages += 1
                     soup = BeautifulSoup(resp.text, "html.parser")
                     is_ph_landing = "remote-jobs/philippines" in page_url
                     for a in soup.find_all("a", href=True):
@@ -957,11 +1006,16 @@ class JobgetherPHConnector(NewPlatformConnectorMixin, BaseConnector):
                             date_posted=raw_pub or pub_date,
                         ))
                 except Exception as exc:
-                    self.last_error = str(exc) or type(exc).__name__
-                    logger.warning("[%s] fetch notice for %s: %s", self.platform, page_url, self.last_error)
+                    msg = str(exc) or type(exc).__name__
+                    warnings.append(msg)
+                    logger.warning("[%s] fetch notice for %s: %s", self.platform, page_url, msg)
 
+            if successful_pages == 0 and warnings:
+                self.last_error = warnings[-1]
+            elif warnings:
+                self.coverage_warning = "Coverage limited: " + "; ".join(dict.fromkeys(warnings[:3]))
             JobgetherPHConnector._cached_jobs = all_jobs
-            JobgetherPHConnector._last_fetch = now if not self.last_error else 0
+            JobgetherPHConnector._last_fetch = now if successful_pages > 0 else 0
             JobgetherPHConnector._cached_window = window_key
 
         cached = JobgetherPHConnector._cached_jobs or []

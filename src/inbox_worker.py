@@ -118,8 +118,8 @@ def run_cloud(db_path, command_id, aggregator, key=inbox.KEY, wait=time.sleep):
                 if claimed:
                     return run_claimed(db_path, claimed, aggregator, key)
             delay = min(60, max(1, boundary - now))
-        except Exception:
-            logging.warning("Cloud worker operation failed; retrying in 60 seconds")
+        except Exception as exc:
+            logging.warning("Cloud worker operation failed (%s); retrying in 60 seconds", exc)
             delay = 60
         wait(min(delay, max(0, deadline - time.monotonic())))
 
@@ -144,8 +144,8 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                     from src.bulacan_runner import consume_bulacan_scrape_request, maybe_run_daily_bulacan_matrix
                     consume_bulacan_scrape_request(db_path)
                     maybe_run_daily_bulacan_matrix(db_path)
-                except Exception:
-                    logging.warning("Bulacan harvest check failed; continuing worker loop")
+                except Exception as exc:
+                    logging.warning("Bulacan harvest check failed (%s); continuing worker loop", exc)
                 now = time.time()
                 command = inbox.read(db_path, key)
                 if command.get("status") == "queued" and now < command.get("local_deadline", 0):
@@ -153,6 +153,14 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                     if claimed:
                         run_claimed(db_path, claimed, aggregator, key)
                 elif command.get("status") == "partial" and (command.get("updated_at") or 0) >= now - 6 * 3600:
+                    from src.daily_schedule import day as manila_day
+                    from src.models import MANILA
+                    from datetime import datetime as _dt
+                    req_ts = float(command.get("requested_at") or 0)
+                    same_manila_day = (not req_ts) or (_dt.fromtimestamp(req_ts, MANILA).date().isoformat() == manila_day())
+                    if not same_manila_day:
+                        stop.wait(inbox.POLL_SECONDS)
+                        continue
                     progress = (command.get("result") or {}).get("progress") or {}
                     deferred_boards = progress.get("deferred_boards") or []
                     cycle_key = command.get("cycle_id") or command.get("id")
@@ -185,8 +193,8 @@ def run_local(db_path, aggregator, stop=None, key=inbox.KEY):
                         claimed = inbox.claim(db_path, "local", worker_id, key=key)
                         if claimed:
                             run_claimed(db_path, claimed, aggregator, key)
-            except Exception:
-                logging.warning("Local worker operation failed; retrying in 60 seconds")
+            except Exception as exc:
+                logging.warning("Local worker operation failed (%s); retrying in 60 seconds", exc)
             stop.wait(inbox.POLL_SECONDS)
     finally:
         try:

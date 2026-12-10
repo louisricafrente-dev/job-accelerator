@@ -7,9 +7,10 @@ import re
 import time
 import uuid
 
+from datetime import datetime
 from src.connectors.base import BaseConnector
 from src.database import acquire_sync_lease, release_sync_lease, get_user_setting, set_sync_checkpoint, set_user_setting, insert_jobs
-from src.models import resolve_scrape_since
+from src.models import MANILA, resolve_scrape_since
 from src.video_editor import collectable_job
 
 PROGRESS_KEY = "sync_batch_progress"
@@ -74,7 +75,9 @@ def run_batch(aggregator, queries, budget_seconds=150, workers=12, cycle_id=None
         cycle_expired = refresh_completed and checkpoint.get("cycle_started_at", 0) > 0 and checkpoint.get("cycle_started_at", 0) < now_ts - REFRESH_SECONDS
         if checkpoint.get("signature") != signature or new_cycle:
             previous = checkpoint.get("boards", {})
+            old_cycle_fresh = checkpoint.get("cycle_started_at", 0) > now_ts - REFRESH_SECONDS
             window_since_ts = resolve_scrape_since(aggregator.db_path, now=now_ts)
+            current_window_start = datetime.fromtimestamp(window_since_ts, MANILA).date().isoformat() if window_since_ts else ""
             checkpoint = {
                 "signature": signature,
                 "boards": {},
@@ -108,12 +111,15 @@ def run_batch(aggregator, queries, budget_seconds=150, workers=12, cycle_id=None
                     query: fetched_at for query, fetched_at in old.get("completed_queries", {}).items()
                     if query in board_query_set and fetched_at > time.time() - REFRESH_SECONDS
                 } if (not restart and not getattr(connector, "is_feed", False)) else {}
-                query_states = {} if restart else {q: s for q, s in old.get("query_states", {}).items() if q in board_query_set}
+                query_states = {} if (restart or not old_cycle_fresh) else {
+                    q: s for q, s in old.get("query_states", {}).items()
+                    if q in board_query_set and (not isinstance(s, dict) or not s.get("window_start") or s.get("window_start") == current_window_start)
+                }
                 reuse_queries = bool(completed_queries or query_states)
                 pending_queries = [index for index, query in enumerate(board_queries) if query not in completed_queries]
                 blocked_until = 0 if clear_cloud_block else old.get("blocked_until", 0)
                 checkpoint["boards"][connector.platform] = {
-                    "feed_state": {} if restart else old.get("feed_state", {}),
+                    "feed_state": {} if (restart or (not old_cycle_fresh and not reuse_feed)) else old.get("feed_state", {}),
                     "query_states": query_states,
                     "coverage_warning": old.get("coverage_warning", "") if reuse_feed or completed_queries else "",
                     "individual_queries": [] if restart else [q for q in old.get("individual_queries", []) if q in board_query_set],
@@ -446,12 +452,6 @@ def run_batch(aggregator, queries, budget_seconds=150, workers=12, cycle_id=None
                         ) if combined_jobs else (0, 0)
                         result["added"] += added
                         result["skipped"] += skipped
-                        if added > 0:
-                            try:
-                                from src.bulacan_outreach import sync_companies_from_jobs
-                                sync_companies_from_jobs(aggregator.db_path, include_full_qc=True, limit=150)
-                            except Exception:
-                                pass
                     except Exception as exc:
                         ingestion_failed = True
                         save_error = f"Database ingestion failed: {exc}"
@@ -596,6 +596,12 @@ def run_batch(aggregator, queries, budget_seconds=150, workers=12, cycle_id=None
                 and (not result["progress"]["has_more"] or first_pass_complete)
                 and any(not boards[c.platform].get("last_error") and boards[c.platform]["cursor"] >= board_total(c) for c in connectors)):
             set_user_setting(aggregator.db_path, "last_completed_scrape_at", str(checkpoint.get("cycle_started_at") or time.time()))
+        if result["added"] > 0 and not ingestion_failed:
+            try:
+                from src.bulacan_outreach import sync_companies_from_jobs
+                sync_companies_from_jobs(aggregator.db_path, include_full_qc=True, limit=150)
+            except Exception:
+                pass
         return result
     finally:
         aggregator.is_syncing = False

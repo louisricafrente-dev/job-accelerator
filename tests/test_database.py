@@ -800,6 +800,19 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(rows[0]["matching_total"], 2)
         self.assertNotIn("_norm_title", rows[0])
 
+    def test_close_pooled_turso_clients_closes_and_clears(self):
+        from unittest.mock import MagicMock
+        from src import database
+        c1, c2 = MagicMock(), MagicMock()
+        c2.close.side_effect = RuntimeError("already closed")
+        with database._TURSO_POOL_LOCK:
+            database._TURSO_CLIENT_POOL[("u1", "t1")] = c1
+            database._TURSO_CLIENT_POOL[("u2", "t2")] = c2
+        database.close_pooled_turso_clients()
+        c1.close.assert_called_once()
+        c2.close.assert_called_once()
+        self.assertEqual(database._TURSO_CLIENT_POOL, {})
+
 if __name__ == "__main__":
     unittest.main()
 

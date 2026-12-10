@@ -311,6 +311,42 @@ class TestSourcePageBoundaries(unittest.TestCase):
         html = '<html><head><title>Online graduate software engineer in the Philippines at OnlineJobs.ph</title></head><body><form action="/jobseekers/jobsearch"><input name="jobkeyword"/></form><script src="/cdn-cgi/challenge-platform/h/g/scripts/jsd/main.js"></script></body></html>'
         c.check_challenge(html)
 
+    def test_onlinejobs_resets_stale_offset_when_publication_order_shifts(self):
+        c = OnlineJobsConnector()
+        start, _ = scrape_date_window()
+        today_iso = datetime.now(MANILA).date().isoformat()
+        stale_date = (start - timedelta(days=2)).date().isoformat()
+        c.query_state = {"window_start": start.date().isoformat(), "query": "developer", "offset": 60, "last_date": stale_date, "seen_pages": ["old"]}
+        calls = []
+
+        def fetch(request, **kwargs):
+            calls.append(request.full_url)
+            html = f'<div class="jobpost-cat-box"><h4>Junior Software Developer</h4><p class="fs-13" data-temp="{today_iso}"></p><a href="/jobseekers/job/999">Job</a></div>'
+            return io.BytesIO(html.encode())
+
+        with patch.object(c, "open_url", side_effect=fetch):
+            jobs = c.fetch("developer")
+        self.assertEqual(c.last_error, "")
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/jobsearch/60?", calls[0])
+        self.assertNotIn("/jobsearch/60?", calls[1])
+
+    def test_onlinejobs_page_zero_handles_featured_out_of_order_card(self):
+        c = OnlineJobsConnector()
+        c._window_days_override = 3
+        today_iso = datetime.now(MANILA).date().isoformat()
+        yesterday_iso = (datetime.now(MANILA) - timedelta(days=1)).date().isoformat()
+        html = (
+            f'<div class="jobpost-cat-box"><h4>Junior Web Developer</h4><p class="fs-13" data-temp="{yesterday_iso}"></p><a href="/jobseekers/job/1">Job 1</a></div>'
+            f'<div class="jobpost-cat-box"><h4>Junior React Developer</h4><p class="fs-13" data-temp="{today_iso}"></p><a href="/jobseekers/job/2">Job 2</a></div>'
+        )
+        with patch.object(c, "open_url", return_value=io.BytesIO(html.encode())):
+            jobs = c.fetch("developer")
+        self.assertEqual(c.last_error, "")
+        self.assertEqual(len(jobs), 2)
+        self.assertIn("order shifted", c.coverage_warning)
+
     def test_kalibrr_second_run_on_same_day_resets_last_date_at_offset_zero(self):
         from src.connectors.ph_jobs import KalibrrConnector
         c = KalibrrConnector()

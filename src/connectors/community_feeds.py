@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from src.classifier import classify_experience_level, is_relevant_opportunity, is_work_authorized_location
 from src.connectors.base import BaseConnector
-from src.models import Job
+from src.models import Job, MANILA
 
 SCAM_PATTERNS = (
     # Proxy / Account / Identity Fraud
@@ -64,7 +64,7 @@ class RedditConnector(BaseConnector):
     platform = "Reddit"
     tier = 2
     is_feed = True
-    revision = 5
+    revision = 6
     min_window_days = 7
     SUBREDDITS = ("forhire", "jobbit", "remotejs", "DeveloperJobs", "buhaydigital", "pinoyprogrammer")
     PH_SUBREDDITS = {"buhaydigital", "pinoyprogrammer"}
@@ -86,20 +86,39 @@ class RedditConnector(BaseConnector):
         after_date = start.date().isoformat()
         start_ts = int(start.timestamp())
 
+        is_mocked = hasattr(self.get_url, "_mock_name") or hasattr(type(self).get_url, "_mock_name")
         for idx, sub in enumerate(self.SUBREDDITS):
             max_pages = self.MAX_PAGES_PER_SUB.get(sub, 1)
             before_ts = None
             sub_posts: List[dict] = []
             sub_succeeded = False
             for page_idx in range(max_pages):
-                if (idx or page_idx) and not hasattr(self.get_url, "_mock_name") and not hasattr(type(self).get_url, "_mock_name"):
-                    time.sleep(1.5)
-                query_params = {"subreddit": sub, "after": after_date, "limit": 100, "sort": "desc"}
+                if (idx or page_idx) and not is_mocked:
+                    time.sleep(2.5)
+                query_params = {"subreddit": sub, "after": after_date, "limit": 50, "sort": "desc"}
                 if before_ts is not None:
                     query_params["before"] = before_ts
                 url = f"{self.SEARCH_URL}?{urlencode(query_params)}"
+                resp = None
+                last_exc = None
+                for attempt in range(2):
+                    try:
+                        resp = self.get_url(url, impersonate="chrome120", timeout=20)
+                        if getattr(resp, "status_code", 0) == 422 and attempt == 0:
+                            if not is_mocked:
+                                time.sleep(4.0)
+                            continue
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt == 0 and ("422" in str(exc) or "timeout" in str(exc).lower()):
+                            if not is_mocked:
+                                time.sleep(4.0)
+                            continue
+                        break
                 try:
-                    resp = self.get_url(url, impersonate="chrome120", timeout=10)
+                    if last_exc is not None and resp is None:
+                        raise last_exc
                     if getattr(resp, "status_code", 0) != 200:
                         warnings.append(f"r/{sub}: HTTP {getattr(resp, 'status_code', 'error')}")
                         break
@@ -110,7 +129,7 @@ class RedditConnector(BaseConnector):
                         break
                     sub_succeeded = True
                     sub_posts.extend(posts)
-                    if len(posts) < 100:
+                    if len(posts) < 50:
                         break
                     oldest = min(
                         (int(p["created_utc"]) for p in posts if isinstance(p, dict) and p.get("created_utc") is not None),
@@ -345,7 +364,10 @@ class HackerNewsConnector(BaseConnector):
                     date_posted=created_at,
                 ))
         except Exception as exc:
-            self.last_error = str(exc) or type(exc).__name__
+            try:
+                return self._fetch_html_fallback()
+            except Exception as fb_exc:
+                self.last_error = str(fb_exc) or str(exc) or type(exc).__name__
         return jobs
 
 
@@ -412,19 +434,86 @@ class VueJobsConnector(BaseConnector):
                     date_posted=pub,
                 ))
         except Exception as exc:
-            self.last_error = str(exc) or type(exc).__name__
+            try:
+                return self._fetch_html_fallback()
+            except Exception as fb_exc:
+                self.last_error = str(fb_exc) or str(exc) or type(exc).__name__
         return jobs
 
 
 class LaraJobsConnector(BaseConnector):
-    """Official LaraJobs RSS feed for remote Laravel/PHP/full-stack roles."""
+    """Official LaraJobs RSS feed (with HTML fallback) for remote Laravel/PHP/full-stack roles."""
 
     platform = "LaraJobs"
     tier = 2
     is_feed = True
-    revision = 1
+    revision = 2
     min_window_days = 14
     FEED_URL = "https://larajobs.com/feed"
+    HOME_URL = "https://larajobs.com/"
+
+    def _parse_relative_date(self, token: str) -> str:
+        from datetime import datetime, timedelta
+        m = re.fullmatch(r"(\d+)\s*([hdwm])", (token or "").strip().lower())
+        if not m:
+            return ""
+        n, unit = int(m.group(1)), m.group(2)
+        delta = timedelta(hours=n) if unit == "h" else timedelta(days=n * (7 if unit == "w" else (30 if unit == "m" else 1)))
+        return (datetime.now(MANILA) - delta).date().isoformat()
+
+    def _fetch_html_fallback(self) -> List[Job]:
+        jobs: List[Job] = []
+        seen = set()
+        resp = self.get_url(self.HOME_URL, impersonate="chrome131", timeout=15)
+        if getattr(resp, "status_code", 0) != 200:
+            raise RuntimeError(f"LaraJobs HTML HTTP {getattr(resp, 'status_code', 'error')}")
+        soup = BeautifulSoup(resp.text, "html.parser")
+        anchors = soup.select("a[href*='/jobs/']")
+        self.last_raw_count = len(anchors)
+        for a in anchors:
+            href = (a.get("href") or "").strip()
+            if not href or href in ("/jobs/", "/post-job"):
+                continue
+            link = f"https://larajobs.com{href}" if href.startswith("/") else href
+            host = urlsplit(link)
+            if host.scheme != "https" or not host.netloc or link in seen:
+                continue
+            parts = [p.strip() for p in a.get_text(" | ", strip=True).split(" | ") if p.strip()]
+            if not parts:
+                continue
+            title = parts[0]
+            comp = parts[1].split("·")[0].strip() if len(parts) > 1 else "LaraJobs Employer"
+            pub_date = ""
+            for p in reversed(parts):
+                pub_date = self._parse_relative_date(p)
+                if pub_date:
+                    break
+            if not pub_date or not self.accepts_date(pub_date):
+                continue
+            loc = next((p for p in parts[2:] if any(k in p.lower() for k in ("remote", "hybrid", "office", "worldwide", "anywhere"))), "Remote")
+            salary = next((p for p in parts if any(c in p for c in ("$", "€", "£")) and any(ch.isdigit() for ch in p)), "")
+            desc = " | ".join(parts[1:])
+            if is_scam_or_sketchy_post(title, desc):
+                continue
+            if not is_work_authorized_location(loc, title, self.platform, desc):
+                continue
+            if not self.accepts_opportunity(title, desc, allow_va_training=True):
+                continue
+            seen.add(link)
+            jobs.append(Job(
+                title=title,
+                company=comp or "LaraJobs Employer",
+                location=loc,
+                platform=self.platform,
+                tier=self.tier,
+                job_url=link,
+                salary=salary,
+                role_category=self.job_role(title, desc),
+                experience_level=classify_experience_level(title, desc, salary=salary),
+                description=desc,
+                date_posted=pub_date,
+            ))
+        return jobs
 
     def fetch(self, query: str = "", location: str = "") -> List[Job]:
         self.last_error = ""
@@ -475,5 +564,8 @@ class LaraJobsConnector(BaseConnector):
                     date_posted=pub,
                 ))
         except Exception as exc:
-            self.last_error = str(exc) or type(exc).__name__
+            try:
+                return self._fetch_html_fallback()
+            except Exception as fb_exc:
+                self.last_error = str(fb_exc) or str(exc) or type(exc).__name__
         return jobs
